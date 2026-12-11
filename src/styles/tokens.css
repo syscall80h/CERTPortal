@@ -1,0 +1,89 @@
+/*
+ * Design tokens. Brand colors follow the Thales web palette:
+ * navy #00005c, royal blue #0816a1, ground #f4f9fb, rule grey #c3c7c9.
+ * Status hues are semantic and only appear where they carry meaning.
+ */
+:root {
+  /* Brand */
+  --c-navy: #00005c;
+  --c-blue: #0816a1;
+  --c-blue-hover: #06107a;
+  --c-blue-500: #5f6ac3;
+  --c-blue-400: #868fd1;
+  --c-blue-300: #acb5e0;
+  --c-blue-200: #dde3f2;
+  --c-blue-100: #e9eef7;
+  --c-blue-50: #f3f6fc;
+
+  /* Surfaces */
+  --c-ground: #f4f9fb;
+  --c-surface: #ffffff;
+  --c-surface-sunken: #f7fafc;
+  --c-header: rgb(250 252 253 / 0.88);
+
+  /* Lines */
+  --c-line-strong: #c3c7c9;
+  --c-line: #dde4ea;
+  --c-line-soft: #ebf0f4;
+
+  /* Text */
+  --c-ink: #00005c;
+  --c-ink-muted: #474c78;
+  --c-ink-subtle: #5c6187;
+
+  /* Sidebar */
+  --c-side-bg: #00005c;
+  --c-side-line: #1a1c72;
+  --c-side-card: #0b0c69;
+  --c-side-hover: #10137a;
+  --c-side-active: #1c2596;
+  --c-side-text: #eceefa;
+  --c-side-muted: #b3b8e0;
+  --c-side-label: #9197cc;
+  --c-side-pill: #20238a;
+
+  /* Status: label foreground / soft background */
+  --c-new-fg: var(--c-blue);
+  --c-new-bg: var(--c-blue-100);
+  --c-ongoing-fg: oklch(0.5 0.12 62);
+  --c-ongoing-bg: oklch(0.95 0.05 75);
+  --c-pending-fg: oklch(0.47 0.13 300);
+  --c-pending-bg: oklch(0.95 0.04 300);
+  --c-cleaning-fg: oklch(0.44 0.1 195);
+  --c-cleaning-bg: oklch(0.95 0.04 190);
+  --c-billing-fg: #4a4f70;
+  --c-billing-bg: #edf0f4;
+
+  /* Feedback */
+  --c-danger: oklch(0.55 0.18 25);
+  --c-danger-fg: oklch(0.47 0.16 25);
+  --c-danger-bg: oklch(0.96 0.035 25);
+  --c-danger-line: oklch(0.87 0.06 25);
+  --c-warn: oklch(0.65 0.14 62);
+  --c-warn-fg: oklch(0.46 0.12 62);
+  --c-warn-bg: oklch(0.95 0.05 75);
+  --c-success: oklch(0.62 0.13 152);
+  --c-success-fg: oklch(0.42 0.1 152);
+  --c-success-bg: oklch(0.95 0.045 150);
+  --c-success-soft: oklch(0.985 0.01 152);
+
+  /* Type */
+  --font-sans: 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Shape */
+  --radius-sm: 7px;
+  --radius: 9px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-pop: 0 14px 34px rgb(0 0 92 / 0.14);
+  --shadow-drawer: -20px 0 50px rgb(0 0 92 / 0.16);
+  --shadow-toast: 0 16px 36px rgb(0 0 92 / 0.28);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --sidebar-width: 248px;
+}
