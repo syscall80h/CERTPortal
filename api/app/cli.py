@@ -1,0 +1,60 @@
+"""Operator commands. Run inside the API container: `certportal <command>`."""
+
+import argparse
+import getpass
+import sys
+
+from app.auth import break_glass
+from app.config import get_settings
+from app.db import get_sessionmaker
+from app.services import audit
+from app.services.crypto import generate_key
+
+
+def _set_break_glass_password(_: argparse.Namespace) -> int:
+    password = getpass.getpass("New break-glass password: ")
+    if password != getpass.getpass("Repeat: "):
+        print("Passwords do not match.", file=sys.stderr)
+        return 1
+    with get_sessionmaker()() as db:
+        try:
+            account = break_glass.set_password(db, password)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        audit.record(db, "break_glass.password_set", None, None, via="cli", account=account.username)
+        db.commit()
+    print("Break-glass password set. Existing break-glass sessions were closed.")
+    return 0
+
+
+def _generate_key(_: argparse.Namespace) -> int:
+    print(generate_key())
+    return 0
+
+
+def _seed_demo(_: argparse.Namespace) -> int:
+    if get_settings().env != "development":
+        print("seed-demo only runs with CERTPORTAL_ENV=development.", file=sys.stderr)
+        return 1
+    from app.services.demo_seed import seed
+
+    with get_sessionmaker()() as db:
+        seed(db)
+        db.commit()
+    print("Demo data loaded.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="certportal")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("break-glass-password", help="Set or rotate the break-glass password").set_defaults(run=_set_break_glass_password)
+    commands.add_parser("generate-key", help="Print a new key for CERTPORTAL_SECRET_KEY").set_defaults(run=_generate_key)
+    commands.add_parser("seed-demo", help="Load demo data (development only)").set_defaults(run=_seed_demo)
+    args = parser.parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
