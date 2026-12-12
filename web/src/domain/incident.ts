@@ -24,8 +24,13 @@ export function isActive(incident: Incident): boolean {
   return incident.status !== 'billing'
 }
 
-export function hoursPercent(incident: Incident): number {
-  return Math.round((incident.hoursUsed / incident.hoursBudget) * 100)
+/** Share of the budget consumed by weighted hours; 0 when no budget is set. */
+export function hoursPercent(incident: Pick<Incident, 'hoursWeighted' | 'hoursBudget'>): number {
+  return budgetPercent(incident.hoursWeighted, incident.hoursBudget)
+}
+
+export function budgetPercent(used: number, budget: number): number {
+  return budget > 0 ? Math.round((used / budget) * 100) : 0
 }
 
 export type HoursTone = 'ok' | 'warn' | 'over'
@@ -47,7 +52,7 @@ export function nextStepLabel(incident: Incident): string {
 export function matchesQuery(incident: Incident, query: string): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  const haystack = [incident.codename, incident.id, incident.client, incident.type, incident.lead]
+  const haystack = [incident.codename, incident.reference, incident.client.name, incident.incidentType, incident.lead?.name ?? '']
     .join(' ')
     .toLowerCase()
   return haystack.includes(needle)
@@ -61,4 +66,11 @@ export function initials(name: string): string {
     .map((part) => part[0]!.toUpperCase())
     .join('')
     .slice(0, 2)
+}
+
+/** Tools the case is linked to. */
+export function sourcesOf(incident: Pick<Incident, 'rtirTicketId' | 'irisCaseId'>): string[] {
+  return [incident.rtirTicketId ? 'RTIR' : null, incident.irisCaseId ? 'DFIR-IRIS' : null].filter(
+    (source): source is string => source !== null,
+  )
 }

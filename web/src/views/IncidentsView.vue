@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { usePortalStore } from '@/stores/portal'
+import { useSessionStore } from '@/stores/session'
 import PanelCard from '@/components/ui/PanelCard.vue'
 import StatusFilterChips from '@/components/ui/StatusFilterChips.vue'
 import IncidentTable from '@/components/incidents/IncidentTable.vue'
 
 const store = usePortalStore()
+const session = useSessionStore()
 const { filteredIncidents } = storeToRefs(store)
 </script>
 
@@ -19,7 +21,12 @@ const { filteredIncidents } = storeToRefs(store)
       </p>
     </div>
     <PanelCard flush>
-      <IncidentTable :incidents="filteredIncidents" caption="All incidents" @reset-filters="store.resetFilters()" />
+      <IncidentTable
+        :incidents="filteredIncidents"
+        :can-advance="session.can('lead')"
+        caption="All incidents"
+        @reset-filters="store.resetFilters()"
+      />
     </PanelCard>
   </div>
 </template>

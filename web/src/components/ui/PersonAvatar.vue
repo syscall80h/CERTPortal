@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { TeamAccent } from '@/types/portal'
+import type { AvatarColor } from '@/types/portal'
 import { initials } from '@/domain/incident'
 
 const props = withDefaults(
@@ -8,7 +8,7 @@ const props = withDefaults(
     name: string
     size?: number
     shape?: 'circle' | 'square'
-    accent?: TeamAccent | 'lead'
+    accent?: AvatarColor | 'lead'
   }>(),
   { size: 26, shape: 'circle', accent: 'lead' },
 )
@@ -47,4 +47,6 @@ const style = computed(() => ({
 .avatar--amber { background: var(--c-warn-bg); color: var(--c-warn-fg); }
 .avatar--teal { background: var(--c-cleaning-bg); color: var(--c-cleaning-fg); }
 .avatar--neutral { background: var(--c-billing-bg); color: var(--c-billing-fg); }
+.avatar--green { background: var(--c-success-bg); color: var(--c-success-fg); }
+.avatar--red { background: var(--c-danger-bg); color: var(--c-danger-fg); }
 </style>

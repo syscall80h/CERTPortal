@@ -1,47 +1,71 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { CircleAlert } from 'lucide-vue-next'
+import { CircleAlert, TriangleAlert } from 'lucide-vue-next'
 import { usePortalStore } from '@/stores/portal'
+import { useSessionStore } from '@/stores/session'
+import { setUnauthorizedHandler } from '@/services/http'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
-import ActionDrawer from '@/components/ui/ActionDrawer.vue'
 import ToastNotice from '@/components/ui/ToastNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue'
 
 const route = useRoute()
+const router = useRouter()
 const store = usePortalStore()
+const session = useSessionStore()
 const { loadState, loadError } = storeToRefs(store)
+const { state: sessionState, isBreakGlass } = storeToRefs(session)
 
-onMounted(() => store.load())
+onMounted(() => {
+  setUnauthorizedHandler(() => {
+    session.expire()
+    void router.push({ name: 'login', query: { next: route.fullPath } })
+  })
+})
+
+// Load portal data once signed in; drop it when signed out.
+watch(
+  sessionState,
+  (state) => {
+    if (state === 'signed-in' && loadState.value === 'idle') void store.load()
+    if (state === 'signed-out') store.clear()
+  },
+  { immediate: true },
+)
+
+const isPublic = computed(() => route.meta.public === true)
 
 const currentIncident = computed(() =>
-  route.name === 'incident' ? store.findIncident(String(route.params.id)) : undefined,
+  route.name === 'incident' ? store.findIncident(Number(route.params.id)) : undefined,
 )
 
 const title = computed(() => {
-  if (route.name === 'incident') return currentIncident.value?.codename ?? String(route.params.id)
+  if (route.name === 'incident') return currentIncident.value?.codename ?? 'Incident'
   return route.meta.title ?? ''
 })
 
 const crumb = computed(() => {
   const incident = currentIncident.value
   if (route.name === 'incident') {
-    return incident
-      ? `DFIR Portal / Incidents / ${incident.id} · ${incident.sources.join(' · ')}`
-      : 'DFIR Portal / Incidents'
+    return incident ? `CERTPortal / Incidents / ${incident.reference}` : 'CERTPortal / Incidents'
   }
-  return route.meta.crumb ?? 'DFIR Portal'
+  return route.meta.crumb ?? 'CERTPortal'
 })
 </script>
 
 <template>
-  <div class="shell">
+  <RouterView v-if="isPublic" />
+  <div v-else class="shell">
     <AppSidebar />
     <main class="main">
+      <div v-if="isBreakGlass" class="break-glass" role="status">
+        <TriangleAlert :size="16" aria-hidden="true" />
+        <span><strong>Break-glass session.</strong> Every action is logged. Sign out as soon as the directory is back.</span>
+      </div>
       <AppHeader :title="title" :crumb="crumb" />
       <div class="content">
         <LoadingSkeleton v-if="loadState === 'idle' || loadState === 'loading'" />
@@ -57,7 +81,6 @@ const crumb = computed(() => {
         <RouterView v-else />
       </div>
     </main>
-    <ActionDrawer />
     <ToastNotice />
   </div>
 </template>
@@ -73,6 +96,20 @@ const crumb = computed(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.break-glass {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 28px;
+  line-height: 1.4;
+  background: var(--c-danger);
+  color: #fff;
+  font-size: 13px;
 }
 
 .content {

@@ -1,87 +1,168 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { Pencil, Plus, Users } from 'lucide-vue-next'
+import type { Member } from '@/types/portal'
 import { usePortalStore } from '@/stores/portal'
+import { ROLE_LABELS, useSessionStore } from '@/stores/session'
+import { formatRelative } from '@/domain/format'
+import { useNow } from '@/composables/useNow'
 import PanelCard from '@/components/ui/PanelCard.vue'
-import TeamRoster from '@/components/team/TeamRoster.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
+import PersonAvatar from '@/components/ui/PersonAvatar.vue'
+import SoftTag from '@/components/ui/SoftTag.vue'
+import RotationList from '@/components/team/RotationList.vue'
+import MemberDrawer from '@/components/team/MemberDrawer.vue'
 
-const { team, records } = storeToRefs(usePortalStore())
+const store = usePortalStore()
+const session = useSessionStore()
+const { members, overview } = storeToRefs(store)
+const now = useNow()
+
+const showInactive = ref(false)
+const drawerOpen = ref(false)
+const editing = ref<Member | null>(null)
+
+const canManage = computed(() => session.can('lead'))
+const visible = computed(() => members.value.filter((member) => showInactive.value || member.isActive))
+const inactiveCount = computed(() => members.value.filter((member) => !member.isActive).length)
+
+function openNew(): void {
+  editing.value = null
+  drawerOpen.value = true
+}
+
+function openEdit(member: Member): void {
+  editing.value = member
+  drawerOpen.value = true
+}
+
+async function onSaved(): Promise<void> {
+  drawerOpen.value = false
+  await Promise.all([store.refreshMembers(), store.refreshOverview()])
+}
 </script>
 
 <template>
   <div class="team">
-    <PanelCard :title="records ? `Week ${records.week} rotation` : 'Rotation'">
-      <TeamRoster :members="team" size="comfortable" />
+    <PanelCard flush title="Members" :meta="`${members.length - inactiveCount} active`" class="team__members">
+      <template #actions>
+        <label v-if="inactiveCount" class="check check--small">
+          <input v-model="showInactive" type="checkbox" />Show inactive ({{ inactiveCount }})
+        </label>
+        <BaseButton v-if="canManage" size="sm" variant="primary" @click="openNew">
+          <Plus :size="14" aria-hidden="true" />Add member
+        </BaseButton>
+      </template>
+      <EmptyState
+        v-if="visible.length === 0"
+        :icon="Users"
+        title="No team member yet"
+        description="Members appear when they first sign in with the directory, or when a lead adds them."
+      />
+      <div v-else class="table-scroll">
+        <table class="data-table members">
+          <caption class="visually-hidden">Team members</caption>
+          <thead>
+            <tr>
+              <th scope="col">Member</th>
+              <th scope="col">Job title</th>
+              <th scope="col">Role</th>
+              <th scope="col">Last sign-in</th>
+              <th v-if="canManage" scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="member in visible" :key="member.id" :class="{ inactive: !member.isActive }">
+              <td>
+                <div class="member">
+                  <PersonAvatar :name="member.displayName" :accent="member.avatarColor" shape="square" :size="30" />
+                  <div>
+                    <p class="member__name">{{ member.displayName }}</p>
+                    <p class="member__username mono">{{ member.username }}</p>
+                  </div>
+                </div>
+              </td>
+              <td>{{ member.jobTitle ?? '—' }}</td>
+              <td>
+                <SoftTag v-if="!member.isActive" tone="neutral">Inactive</SoftTag>
+                <span v-else>{{ ROLE_LABELS[member.role] }}</span>
+              </td>
+              <td class="muted">{{ member.lastLoginAt ? formatRelative(member.lastLoginAt, now) : 'Never' }}</td>
+              <td v-if="canManage" class="row-actions">
+                <button type="button" class="icon-button" :aria-label="`Edit ${member.displayName}`" @click="openEdit(member)">
+                  <Pencil :size="14" aria-hidden="true" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </PanelCard>
 
-    <PanelCard title="Team consistency">
-      <div v-if="records" class="records">
-        <div class="record">
-          <p class="record__label">Streak</p>
-          <p class="record__value mono">{{ records.streakDays }} d</p>
-          <p class="record__hint">days without an SLA breach</p>
-        </div>
-        <div class="record">
-          <p class="record__label">Record</p>
-          <p class="record__value mono">{{ records.recordDays }} d</p>
-          <p class="record__hint">best run ({{ records.recordPeriod }})</p>
-        </div>
-      </div>
-      <p class="team__note">
-        On-call and triage rotate every Monday at 09:00. The coordinator validates the workload before the handover.
-      </p>
+    <PanelCard title="This week" description="Rotation from the planning" class="team__rotation">
+      <RotationList :slots="overview?.rotation ?? []" />
     </PanelCard>
+
+    <MemberDrawer :open="drawerOpen" :member="editing" @close="drawerOpen = false" @saved="onSaved" />
   </div>
 </template>
 
 <style scoped>
 .team {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 18px;
   animation: fade-in 250ms var(--ease-out);
 }
 
-.records {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-top: 2px;
+.team__members {
+  flex: 3 1 560px;
+  min-width: 0;
 }
 
-.record {
-  padding: 14px;
-  border: 1px solid var(--c-line);
-  border-radius: 10px;
+.team__rotation {
+  flex: 1 1 260px;
 }
 
-.record p {
+.members {
+  min-width: 560px;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.member p {
   margin: 0;
 }
 
-.record__label {
+.member__name {
+  font-weight: 600;
+}
+
+.member__username {
   font-size: 11.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
   color: var(--c-ink-subtle);
 }
 
-.record__value {
-  margin-top: 8px !important;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.record__hint {
-  font-size: 12px;
+.inactive td {
   color: var(--c-ink-subtle);
 }
 
-.team__note {
-  margin: 16px 0 0;
+.muted {
+  color: var(--c-ink-subtle);
+}
+
+.row-actions {
+  text-align: right;
+}
+
+.check--small {
   font-size: 12.5px;
-  color: var(--c-ink-muted);
 }
 </style>

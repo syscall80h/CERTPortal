@@ -1,43 +1,56 @@
 <script setup lang="ts">
 import { ArrowRight } from 'lucide-vue-next'
-import type { Incident } from '@/types/portal'
-import { nextStepLabel } from '@/domain/incident'
+import type { CaseDetail, Incident, IncidentStatus } from '@/types/portal'
+import { PROCESS_STEPS, nextStepLabel, sourcesOf } from '@/domain/incident'
 import { formatDate, formatRelative } from '@/domain/format'
 import { useNow } from '@/composables/useNow'
 import { useIncidentCommands } from '@/composables/useIncidentCommands'
 import PriorityTag from '@/components/ui/PriorityTag.vue'
+import StatusBadge from '@/components/ui/StatusBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import StatusMenu from './StatusMenu.vue'
 
-defineProps<{ incident: Incident }>()
+const props = defineProps<{ incident: Incident; canEdit: boolean }>()
+const emit = defineEmits<{ changed: [detail: CaseDetail | undefined] }>()
 
 const now = useNow()
 const commands = useIncidentCommands()
+
+async function setStatus(status: IncidentStatus): Promise<void> {
+  emit('changed', await commands.setStatus(props.incident.id, status))
+}
+
+async function advance(): Promise<void> {
+  emit('changed', await commands.advance(props.incident.id))
+}
 </script>
 
 <template>
   <section class="summary" aria-label="Case summary">
     <div class="summary__main">
       <div class="summary__tags">
-        <span class="summary__id mono">{{ incident.id }}</span>
+        <span class="summary__id mono">{{ incident.reference }}</span>
         <PriorityTag :priority="incident.priority" />
-        <span v-for="source in incident.sources" :key="source" class="source">{{ source }}</span>
+        <span v-for="source in sourcesOf(incident)" :key="source" class="source">{{ source }}</span>
       </div>
       <h2 class="summary__title">{{ incident.codename }}</h2>
       <p class="summary__meta">
-        {{ incident.client }} · {{ incident.type }} · opened {{ formatDate(incident.openedOn) }} · last activity
+        {{ incident.client.name }} · {{ incident.incidentType }} · opened {{ formatDate(incident.openedOn) }} · last activity
         {{ formatRelative(incident.lastActivityAt, now) }}
       </p>
-      <ul class="drps" aria-label="DRPS tags">
+      <ul v-if="incident.drpsTags.length" class="drps" aria-label="DRPS tags">
         <li v-for="tag in incident.drpsTags" :key="tag" class="drps__tag">DRPS · {{ tag }}</li>
       </ul>
     </div>
 
     <div class="summary__controls">
-      <StatusMenu :status="incident.status" @change="(status) => commands.setStatus(incident.id, status)" />
-      <BaseButton variant="primary" @click="commands.advance(incident.id)">
-        Advance <ArrowRight :size="14" aria-hidden="true" /> {{ nextStepLabel(incident) }}
-      </BaseButton>
+      <template v-if="canEdit">
+        <StatusMenu :status="incident.status" @change="setStatus" />
+        <BaseButton v-if="incident.stepIndex < PROCESS_STEPS.length - 1" variant="primary" @click="advance">
+          Advance <ArrowRight :size="14" aria-hidden="true" /> {{ nextStepLabel(incident) }}
+        </BaseButton>
+      </template>
+      <StatusBadge v-else :status="incident.status" />
     </div>
   </section>
 </template>

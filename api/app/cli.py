@@ -49,7 +49,9 @@ def _seed_demo(_: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="certportal")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("break-glass-password", help="Set or rotate the break-glass password").set_defaults(run=_set_break_glass_password)
+    break_glass_parser = commands.add_parser("break-glass", help="Manage the break-glass account")
+    break_glass_commands = break_glass_parser.add_subparsers(dest="action", required=True)
+    break_glass_commands.add_parser("set-password", help="Set or rotate the password").set_defaults(run=_set_break_glass_password)
     commands.add_parser("generate-key", help="Print a new key for CERTPORTAL_SECRET_KEY").set_defaults(run=_generate_key)
     commands.add_parser("seed-demo", help="Load demo data (development only)").set_defaults(run=_seed_demo)
     args = parser.parse_args(argv)

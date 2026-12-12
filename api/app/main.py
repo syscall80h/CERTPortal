@@ -1,9 +1,10 @@
 from fastapi import APIRouter, FastAPI
 
-from app.routers import auth
+from app.routers import auth, cases, clients, members, overview, time_entries
 
 api = APIRouter(prefix="/api")
-api.include_router(auth.router)
+for module in (auth, members, clients, cases, time_entries, overview):
+    api.include_router(module.router)
 
 
 @api.get("/health", tags=["meta"])

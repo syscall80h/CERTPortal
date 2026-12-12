@@ -1,4 +1,4 @@
-const numberFormat = new Intl.NumberFormat('en-GB')
+const numberFormat = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 })
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 const dayTimeFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -30,4 +30,15 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
 
 export function minutesSince(iso: string, now: Date = new Date()): number {
   return Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60_000))
+}
+
+/** Local date as YYYY-MM-DD. */
+export function isoDate(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+export function todayIso(): string {
+  return isoDate(new Date())
 }

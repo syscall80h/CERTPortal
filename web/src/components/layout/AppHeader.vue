@@ -3,17 +3,19 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { Plus, Search } from 'lucide-vue-next'
+import type { CaseDetail } from '@/types/portal'
 import { usePortalStore } from '@/stores/portal'
-import { useActionDrawer } from '@/composables/useActionDrawer'
-import { getPortalService } from '@/services/portalService'
+import { useSessionStore } from '@/stores/session'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CaseFormDrawer from '@/components/case/CaseFormDrawer.vue'
 
 defineProps<{ title: string; crumb: string }>()
 
 const route = useRoute()
 const router = useRouter()
 const { query } = storeToRefs(usePortalStore())
-const drawer = useActionDrawer()
+const session = useSessionStore()
+const creating = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
 
 /** Search filters incident lists; from any other page, typing jumps to the incident list. */
@@ -34,23 +36,9 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 onMounted(() => document.addEventListener('keydown', onGlobalKeydown))
 onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 
-function openNewIncident(): void {
-  drawer.open({
-    title: 'Open a new incident',
-    body: 'The incident is created in TheHive, then replicated to RTIR with a generated codename.',
-    fields: [
-      { label: 'Client', value: '— to select', hint: 'contract or engagement' },
-      { label: 'Type', value: '— to select', hint: 'DRPS taxonomy' },
-      { label: 'Priority', value: 'P2', hint: '8h SLA' },
-      { label: 'Case lead', value: "This week's on-call", hint: 'auto' },
-    ],
-    submitLabel: 'Create incident',
-    loadingLabel: 'Creating the case…',
-    doneTitle: 'Incident created',
-    doneBody: 'The case was opened and assigned to the current on-call analyst.',
-    toast: 'New incident opened',
-    run: () => getPortalService().runAction('create-incident'),
-  })
+function onCreated(detail: CaseDetail): void {
+  creating.value = false
+  void router.push({ name: 'incident', params: { id: detail.id } })
 }
 </script>
 
@@ -76,10 +64,11 @@ function openNewIncident(): void {
         />
         <kbd class="search__key mono" aria-hidden="true">/</kbd>
       </div>
-      <BaseButton variant="primary" @click="openNewIncident">
+      <BaseButton v-if="session.can('analyst')" variant="primary" @click="creating = true">
         <Plus :size="15" :stroke-width="2.25" aria-hidden="true" />New incident
       </BaseButton>
     </div>
+    <CaseFormDrawer :open="creating" @close="creating = false" @saved="onCreated" />
   </header>
 </template>
 

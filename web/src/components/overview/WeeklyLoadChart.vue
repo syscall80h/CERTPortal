@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import type { WeeklyLoad } from '@/types/portal'
+import { computed } from 'vue'
+import { formatHours } from '@/domain/format'
 
-defineProps<{ weeks: WeeklyLoad[] }>()
+const props = defineProps<{ weeks: { label: string; hours: number }[] }>()
 
-/** Higher load reads darker; the latest week always uses the brand blue. */
+const peak = computed(() => Math.max(1, ...props.weeks.map((week) => week.hours)))
+
+/** Busier weeks read darker; the current week always uses the brand blue. */
 function barColor(ratio: number, isLatest: boolean): string {
   if (isLatest) return 'var(--c-blue)'
   if (ratio >= 0.85) return 'var(--c-blue-500)'
-  if (ratio >= 0.7) return 'var(--c-blue-400)'
-  if (ratio >= 0.55) return 'var(--c-blue-300)'
+  if (ratio >= 0.6) return 'var(--c-blue-400)'
+  if (ratio >= 0.35) return 'var(--c-blue-300)'
   return 'var(--c-blue-200)'
 }
 </script>
@@ -16,14 +19,17 @@ function barColor(ratio: number, isLatest: boolean): string {
 <template>
   <figure class="chart">
     <ol class="bars" role="list">
-      <li v-for="(week, index) in weeks" :key="week.week" class="bar">
+      <li v-for="(week, index) in weeks" :key="week.label" class="bar">
         <span
           class="bar__fill"
-          :style="{ height: `${Math.round(week.ratio * 100)}%`, background: barColor(week.ratio, index === weeks.length - 1) }"
-          :title="`${week.week}: ${Math.round(week.ratio * 100)}%`"
+          :style="{
+            height: `${Math.max(2, Math.round((week.hours / peak) * 100))}%`,
+            background: barColor(week.hours / peak, index === weeks.length - 1),
+          }"
+          :title="`Week of ${week.label}: ${formatHours(week.hours)}`"
         />
-        <span class="bar__label mono">{{ week.week }}</span>
-        <span class="visually-hidden">{{ Math.round(week.ratio * 100) }}% of contracted hours</span>
+        <span class="bar__label mono">{{ week.label }}</span>
+        <span class="visually-hidden">Week of {{ week.label }}: {{ formatHours(week.hours) }} weighted</span>
       </li>
     </ol>
   </figure>

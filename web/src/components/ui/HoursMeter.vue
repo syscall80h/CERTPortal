@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { hoursTone } from '@/domain/incident'
+import { budgetPercent, hoursTone } from '@/domain/incident'
+import { formatHours } from '@/domain/format'
 
 const props = defineProps<{ used: number; budget: number }>()
 
-const percent = computed(() => Math.round((props.used / props.budget) * 100))
+const percent = computed(() => budgetPercent(props.used, props.budget))
 const tone = computed(() => hoursTone(percent.value))
 </script>
 
 <template>
   <div class="hours">
-    <div class="hours__value mono">{{ used }}/{{ budget }}h</div>
+    <div class="hours__value mono">{{ formatHours(used) }} / {{ budget > 0 ? formatHours(budget) : '—' }}</div>
     <div
       class="hours__track"
       role="meter"
@@ -28,6 +29,7 @@ const tone = computed(() => hoursTone(percent.value))
 .hours__value {
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .hours__track {

@@ -1,31 +1,25 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type {
-  CaseDocument,
-  ClosedIncident,
-  CollectorStatus,
-  Incident,
-  IncidentStatus,
-  TeamMember,
-  TeamRecords,
-  WeeklyLoad,
-} from '@/types/portal'
-import { getPortalService } from '@/services/portalService'
+import type { CaseDetail, CaseInput, CasePatch, Client, Incident, IncidentStatus, Member, Overview, TeamInput } from '@/types/portal'
+import { casesApi, clientsApi, membersApi, overviewApi } from '@/services/api'
+import { errorMessage } from '@/services/http'
 import { INCIDENT_STATUSES, isActive, matchesQuery, nextStepIndex, type StatusFilter } from '@/domain/incident'
 
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+function summaryOf(detail: CaseDetail): Incident {
+  const { team: _team, contacts: _contacts, activity: _activity, dailyHours: _daily, ...summary } = detail
+  return summary
+}
 
 export const usePortalStore = defineStore('portal', () => {
   const loadState = ref<LoadState>('idle')
   const loadError = ref<string | null>(null)
 
   const incidents = ref<Incident[]>([])
-  const closedIncidents = ref<ClosedIncident[]>([])
-  const team = ref<TeamMember[]>([])
-  const weeklyLoad = ref<WeeklyLoad[]>([])
-  const documents = ref<CaseDocument[]>([])
-  const collector = ref<CollectorStatus | null>(null)
-  const records = ref<TeamRecords | null>(null)
+  const overview = ref<Overview | null>(null)
+  const members = ref<Member[]>([])
+  const clients = ref<Client[]>([])
 
   const statusFilter = ref<StatusFilter>('all')
   const query = ref('')
@@ -34,22 +28,37 @@ export const usePortalStore = defineStore('portal', () => {
     loadState.value = 'loading'
     loadError.value = null
     try {
-      const snapshot = await getPortalService().fetchSnapshot()
-      incidents.value = snapshot.incidents
-      closedIncidents.value = snapshot.closedIncidents
-      team.value = snapshot.team
-      weeklyLoad.value = snapshot.weeklyLoad
-      documents.value = snapshot.documents
-      collector.value = snapshot.collector
-      records.value = snapshot.records
+      const [cases, figures, team, clientList] = await Promise.all([
+        casesApi.list(),
+        overviewApi.get(),
+        membersApi.list(),
+        clientsApi.list(),
+      ])
+      incidents.value = cases
+      overview.value = figures
+      members.value = team
+      clients.value = clientList
       loadState.value = 'ready'
     } catch (error) {
-      loadError.value = error instanceof Error ? error.message : String(error)
+      loadError.value = errorMessage(error)
       loadState.value = 'error'
     }
   }
 
+  async function refreshOverview(): Promise<void> {
+    overview.value = await overviewApi.get()
+  }
+
+  async function refreshMembers(): Promise<void> {
+    members.value = await membersApi.list()
+  }
+
+  async function refreshClients(): Promise<void> {
+    clients.value = await clientsApi.list()
+  }
+
   const activeIncidents = computed(() => incidents.value.filter(isActive))
+  const activeMembers = computed(() => members.value.filter((member) => member.isActive))
 
   /** Incidents matching the status filter and search, latest activity first. */
   const filteredIncidents = computed(() =>
@@ -70,33 +79,64 @@ export const usePortalStore = defineStore('portal', () => {
     return counts
   })
 
+  /** Weighted hours against budgets, across active cases. */
   const hoursTotals = computed(() => ({
-    used: incidents.value.reduce((sum, incident) => sum + incident.hoursUsed, 0),
-    budget: incidents.value.reduce((sum, incident) => sum + incident.hoursBudget, 0),
+    used: activeIncidents.value.reduce((sum, incident) => sum + incident.hoursWeighted, 0),
+    budget: activeIncidents.value.reduce((sum, incident) => sum + incident.hoursBudget, 0),
   }))
 
-  function findIncident(id: string): Incident | undefined {
+  const incidentTypes = computed(() => [...new Set(incidents.value.map((incident) => incident.incidentType))].sort())
+
+  function findIncident(id: number): Incident | undefined {
     return incidents.value.find((incident) => incident.id === id)
   }
 
-  function documentsForCase(caseId: string): CaseDocument[] {
-    return documents.value.filter((document) => document.caseId === caseId)
+  /** Keeps the list in step with a case the API just returned. */
+  function remember(detail: CaseDetail): CaseDetail {
+    const summary = summaryOf(detail)
+    const exists = incidents.value.some((incident) => incident.id === detail.id)
+    incidents.value = exists
+      ? incidents.value.map((incident) => (incident.id === detail.id ? summary : incident))
+      : [summary, ...incidents.value]
+    void refreshOverview().catch(() => undefined)
+    return detail
   }
 
-  async function updateIncident(id: string, patch: Partial<Incident>): Promise<Incident> {
-    const updated = await getPortalService().updateIncident(id, patch)
-    incidents.value = incidents.value.map((incident) => (incident.id === id ? updated : incident))
-    return updated
+  async function createIncident(body: CaseInput): Promise<CaseDetail> {
+    return remember(await casesApi.create(body))
   }
 
-  function advanceIncident(id: string): Promise<Incident> {
+  async function updateIncident(id: number, patch: CasePatch): Promise<CaseDetail> {
+    return remember(await casesApi.update(id, patch))
+  }
+
+  async function setTeam(id: number, body: TeamInput): Promise<CaseDetail> {
+    return remember(await casesApi.setTeam(id, body))
+  }
+
+  async function setContacts(id: number, links: { contactId: number; isPm: boolean }[]): Promise<CaseDetail> {
+    return remember(await casesApi.setContacts(id, links))
+  }
+
+  function advanceIncident(id: number): Promise<CaseDetail> {
     const incident = findIncident(id)
     if (!incident) return Promise.reject(new Error(`Unknown incident ${id}`))
     return updateIncident(id, { stepIndex: nextStepIndex(incident) })
   }
 
-  function setIncidentStatus(id: string, status: IncidentStatus): Promise<Incident> {
+  function setIncidentStatus(id: number, status: IncidentStatus): Promise<CaseDetail> {
     return updateIncident(id, { status })
+  }
+
+  /** Forget everything on sign-out so the next user starts clean. */
+  function clear(): void {
+    incidents.value = []
+    overview.value = null
+    members.value = []
+    clients.value = []
+    loadState.value = 'idle'
+    loadError.value = null
+    resetFilters()
   }
 
   function resetFilters(): void {
@@ -108,24 +148,30 @@ export const usePortalStore = defineStore('portal', () => {
     loadState,
     loadError,
     incidents,
-    closedIncidents,
-    team,
-    weeklyLoad,
-    documents,
-    collector,
-    records,
+    overview,
+    members,
+    clients,
     statusFilter,
     query,
     activeIncidents,
+    activeMembers,
     filteredIncidents,
     statusCounts,
     hoursTotals,
+    incidentTypes,
     load,
+    refreshOverview,
+    refreshMembers,
+    refreshClients,
     findIncident,
-    documentsForCase,
+    remember,
+    createIncident,
     updateIncident,
+    setTeam,
+    setContacts,
     advanceIncident,
     setIncidentStatus,
     resetFilters,
+    clear,
   }
 })

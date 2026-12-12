@@ -2,42 +2,56 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { usePortalStore } from '@/stores/portal'
+import { useSessionStore } from '@/stores/session'
 import { formatHours } from '@/domain/format'
+import { budgetPercent } from '@/domain/incident'
 import PanelCard from '@/components/ui/PanelCard.vue'
 import StatusFilterChips from '@/components/ui/StatusFilterChips.vue'
 import KpiStrip, { type Kpi } from '@/components/overview/KpiStrip.vue'
 import WeeklyLoadChart from '@/components/overview/WeeklyLoadChart.vue'
 import ClosedIncidentsTable from '@/components/overview/ClosedIncidentsTable.vue'
 import IncidentTable from '@/components/incidents/IncidentTable.vue'
-import TeamRoster from '@/components/team/TeamRoster.vue'
+import RotationList from '@/components/team/RotationList.vue'
 
 const store = usePortalStore()
-const { activeIncidents, filteredIncidents, team, weeklyLoad, closedIncidents, records, hoursTotals } = storeToRefs(store)
+const session = useSessionStore()
+const { activeIncidents, filteredIncidents, overview, hoursTotals } = storeToRefs(store)
 
 const kpis = computed<Kpi[]>(() => {
-  const active = activeIncidents.value
-  const p1Count = active.filter((incident) => incident.priority === 'P1').length
+  const figures = overview.value?.kpis
   const { used, budget } = hoursTotals.value
-  const streak = records.value
   return [
     {
-      label: 'Ongoing incidents',
-      value: String(active.length),
-      delta: streak ? `+${streak.ongoingDelta}` : undefined,
-      deltaTone: 'warn',
-      hint: `${p1Count} of them P1`,
+      label: 'Active incidents',
+      value: String(figures?.activeCases ?? activeIncidents.value.length),
+      hint: `${figures?.p1Cases ?? 0} of them P1`,
     },
-    { label: 'Streak', value: `${streak?.streakDays ?? 0} d`, hint: 'without an SLA breach' },
-    { label: 'Record', value: `${streak?.recordDays ?? 0} d`, hint: `best run · ${streak?.recordPeriod ?? ''}` },
     {
-      label: 'Hours consumed',
+      label: 'Hours this week',
+      value: formatHours(figures?.weightedHoursThisWeek ?? 0),
+      hint: 'weighted, since Monday',
+    },
+    {
+      label: 'Available today',
+      value: `${figures?.availableToday ?? 0}/${figures?.teamSize ?? 0}`,
+      hint: 'analysts on Incident in the planning',
+    },
+    {
+      label: 'Budget consumed',
       value: formatHours(used),
-      delta: `${Math.round((used / budget) * 100)}%`,
+      delta: budget > 0 ? `${budgetPercent(used, budget)}%` : undefined,
       deltaTone: 'info',
-      hint: `of ${formatHours(budget)} contracted`,
+      hint: budget > 0 ? `of ${formatHours(budget)} on active incidents` : 'no budget set on active incidents',
     },
   ]
 })
+
+const weeks = computed(() =>
+  (overview.value?.weeklyHours ?? []).map((week) => ({
+    label: week.weekStart.slice(8, 10) + '/' + week.weekStart.slice(5, 7),
+    hours: week.hoursWeighted,
+  })),
+)
 </script>
 
 <template>
@@ -54,29 +68,24 @@ const kpis = computed<Kpi[]>(() => {
         </template>
         <IncidentTable
           :incidents="filteredIncidents"
-          can-advance
+          :can-advance="session.can('lead')"
           caption="Ongoing incidents"
           @reset-filters="store.resetFilters()"
         />
       </PanelCard>
 
       <div class="overview__side">
-        <PanelCard title="Team" :meta="records ? `week ${records.week}` : undefined">
-          <TeamRoster :members="team" />
-          <RouterLink to="/team" class="roster-link">View the on-call schedule</RouterLink>
+        <PanelCard title="This week" description="Rotation from the planning">
+          <RotationList :slots="overview?.rotation ?? []" />
         </PanelCard>
-
-        <PanelCard title="Weekly load" description="Hours consumed vs contracted">
-          <WeeklyLoadChart :weeks="weeklyLoad" />
+        <PanelCard title="Weekly load" description="Weighted hours logged per week">
+          <WeeklyLoadChart :weeks="weeks" />
         </PanelCard>
       </div>
     </div>
 
-    <PanelCard title="Top 10 closed incidents" meta="last 30 days" flush>
-      <template #actions>
-        <RouterLink to="/reports" class="panel-link">Export summary</RouterLink>
-      </template>
-      <ClosedIncidentsTable :incidents="closedIncidents" />
+    <PanelCard title="Recently closed" meta="billing" flush>
+      <ClosedIncidentsTable :incidents="overview?.closedCases ?? []" />
     </PanelCard>
   </div>
 </template>
@@ -116,31 +125,6 @@ const kpis = computed<Kpi[]>(() => {
   color: var(--c-ink-muted);
 }
 
-.roster-link {
-  display: block;
-  margin-top: 12px;
-  padding: 8px;
-  border: 1px solid var(--c-line);
-  border-radius: 8px;
-  background: var(--c-surface-sunken);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: center;
-  color: var(--c-ink);
-  transition:
-    background-color 150ms var(--ease-out),
-    border-color 150ms var(--ease-out);
-}
 
-.roster-link:hover {
-  background: var(--c-blue-50);
-  border-color: var(--c-blue-300);
-  color: var(--c-ink);
-  text-decoration: none;
-}
 
-.panel-link {
-  font-size: 12.5px;
-  font-weight: 600;
-}
 </style>

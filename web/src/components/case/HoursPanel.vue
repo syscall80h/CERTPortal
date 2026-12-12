@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { Incident } from '@/types/portal'
 import { hoursPercent, hoursTone } from '@/domain/incident'
+import { formatHours } from '@/domain/format'
 import PanelCard from '@/components/ui/PanelCard.vue'
 
 const props = defineProps<{ incident: Incident }>()
@@ -12,23 +13,29 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 const percent = computed(() => hoursPercent(props.incident))
 const tone = computed(() => hoursTone(percent.value))
 const dash = computed(() => `${((CIRCUMFERENCE * Math.min(percent.value, 100)) / 100).toFixed(1)} ${CIRCUMFERENCE.toFixed(1)}`)
+const left = computed(() => Math.round((props.incident.hoursBudget - props.incident.hoursWeighted) * 100) / 100)
 </script>
 
 <template>
-  <PanelCard title="Hours" description="Consumed vs budget">
+  <PanelCard title="Hours" description="Weighted hours vs budget">
     <div class="hours">
       <svg viewBox="0 0 128 128" class="ring" aria-hidden="true">
         <circle cx="64" cy="64" :r="RADIUS" class="ring__track" />
         <circle cx="64" cy="64" :r="RADIUS" class="ring__value" :class="`ring__value--${tone}`" :stroke-dasharray="dash" />
       </svg>
       <div class="figures">
-        <div>
+        <div v-if="incident.hoursBudget > 0">
           <p class="figures__percent mono">{{ percent }}%</p>
           <p class="figures__caption">of budget consumed</p>
         </div>
-        <p class="figures__line"><span class="mono strong">{{ incident.hoursUsed }}h</span> used</p>
-        <p class="figures__line">
-          <span class="mono strong">{{ incident.hoursBudget - incident.hoursUsed }}h</span> left / {{ incident.hoursBudget }}h
+        <div v-else>
+          <p class="figures__percent mono">—</p>
+          <p class="figures__caption">no budget set</p>
+        </div>
+        <p class="figures__line"><span class="mono strong">{{ formatHours(incident.hoursWeighted) }}</span> weighted</p>
+        <p class="figures__line"><span class="mono strong">{{ formatHours(incident.hoursRaw) }}</span> actual</p>
+        <p v-if="incident.hoursBudget > 0" class="figures__line">
+          <span class="mono strong">{{ formatHours(left) }}</span> left / {{ formatHours(incident.hoursBudget) }}
         </p>
       </div>
     </div>

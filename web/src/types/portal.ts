@@ -1,147 +1,214 @@
+/** Shapes returned by the CERTPortal API (camelCase JSON). */
+
+export type Role = 'admin' | 'lead' | 'analyst' | 'viewer'
+
 export type IncidentStatus = 'new' | 'ongoing' | 'pending' | 'cleaning' | 'billing'
 
 export type Priority = 'P1' | 'P2' | 'P3'
 
-export type CaseSource = 'TheHive' | 'RTIR'
+export type AvatarColor = 'blue' | 'purple' | 'amber' | 'teal' | 'neutral' | 'green' | 'red'
+
+export interface SessionUser {
+  id: number
+  username: string
+  displayName: string
+  email: string | null
+  role: Role
+  isBreakGlass: boolean
+  lastLoginAt: string | null
+}
+
+export interface SessionInfo {
+  user: SessionUser
+  csrfToken: string
+}
+
+export interface Ref {
+  id: number
+  name: string
+}
 
 export interface Incident {
-  id: string
+  id: number
+  /** INC-0001 */
+  reference: string
   codename: string
-  client: string
-  type: string
-  status: IncidentStatus
+  client: Ref
+  incidentType: string
   priority: Priority
-  /** ISO timestamp of the last activity on the case. */
-  lastActivityAt: string
-  /** ISO date the case was opened. */
-  openedOn: string
-  daysOpen: number
-  hoursUsed: number
-  hoursBudget: number
-  lead: string
+  status: IncidentStatus
   /** Index into PROCESS_STEPS of the step in progress. */
   stepIndex: number
   /** Index into ANALYSIS_TASKS of the analysis sub-task in progress. */
   analysisTaskIndex: number
-  sources: CaseSource[]
+  /** ISO date. */
+  openedOn: string
+  closedAt: string | null
+  lastActivityAt: string
+  daysOpen: number
+  hoursBudget: number
+  hoursRaw: number
+  /** Weighted hours: what the budget consumes. */
+  hoursWeighted: number
+  lead: Ref | null
+  projectManager: string | null
+  contractLabel: string
+  billingLabel: string
   drpsTags: string[]
-  contract: string
-  projectManager: string
-  billing: string
+  rtirTicketId: string | null
+  irisCaseId: string | null
 }
 
-export interface ClosedIncident {
-  id: string
-  codename: string
-  hoursSpent: number
-  type: string
-  lead: string
-  report: string
+export interface CaseTeamMember {
+  userId: number
+  displayName: string
+  avatarColor: AvatarColor
+  isLead: boolean
+  caseRole: string
+  hoursRaw: number
+  hoursWeighted: number
 }
 
-export type TeamLoadTone = 'neutral' | 'on-call'
-
-export type TeamAccent = 'blue' | 'purple' | 'amber' | 'neutral' | 'teal'
-
-export interface TeamMember {
+export interface CaseContact {
+  id: number
   name: string
-  role: string
-  load: string
-  loadTone: TeamLoadTone
-  accent: TeamAccent
-}
-
-export interface CaseAnalyst {
-  name: string
-  role: string
-  hours: number
-}
-
-export interface WeeklyLoad {
-  week: string
-  /** Hours consumed as a share of contracted hours, 0 to 1. */
-  ratio: number
-}
-
-export type DocumentState = 'validated' | 'shared' | 'generated' | 'in-review' | 'delivered' | 'invoiced'
-
-export interface CaseDocument {
-  id: string
-  caseId: string
-  name: string
-  kind: 'PDF' | 'CSV'
-  size: string
-  author: string
-  state: DocumentState
+  title: string | null
+  email: string | null
+  phone: string | null
+  isPm: boolean
 }
 
 export type ActivityTone = 'danger' | 'success' | 'warn' | 'info'
 
 export interface ActivityEntry {
-  time: string
-  title: string
-  body: string
+  id: number
+  at: string
+  actorLabel: string
   tone: ActivityTone
-}
-
-export interface CollectorStatus {
-  name: string
-  online: boolean
-  /** ISO timestamp the collector was last seen online. */
-  lastSeenAt: string
-}
-
-export interface TeamRecords {
-  week: number
-  streakDays: number
-  recordDays: number
-  recordPeriod: string
-  ongoingDelta: number
-}
-
-export interface CaseTimeline {
-  /** Cumulative hours, one point per sample. */
-  hours: number[]
-  /** Contract forecast, same sampling. */
-  forecast: number[]
-  markers: { index: number; label: string; tone: 'warn' | 'pending' }[]
-}
-
-export interface PortalSnapshot {
-  incidents: Incident[]
-  closedIncidents: ClosedIncident[]
-  team: TeamMember[]
-  weeklyLoad: WeeklyLoad[]
-  documents: CaseDocument[]
-  collector: CollectorStatus
-  records: TeamRecords
-}
-
-export interface CaseDetails {
-  analysts: CaseAnalyst[]
-  activity: ActivityEntry[]
-  timeline: CaseTimeline
-}
-
-/** Field shown read-only in an action drawer. */
-export interface ActionField {
-  label: string
-  value: string
-  hint: string
-}
-
-export type ActionTone = 'default' | 'warn' | 'danger'
-
-export interface ActionDrawerConfig {
   title: string
   body: string
-  fields: ActionField[]
-  hasNote?: boolean
-  submitLabel: string
-  loadingLabel: string
-  doneTitle: string
-  doneBody: string
-  toast: string
-  /** Performs the action once the user confirms. */
-  run: () => Promise<unknown>
+}
+
+export interface CaseDetail extends Incident {
+  team: CaseTeamMember[]
+  contacts: CaseContact[]
+  activity: ActivityEntry[]
+  dailyHours: { day: string; hoursWeighted: number }[]
+}
+
+export interface CaseInput {
+  clientId: number
+  incidentType: string
+  priority: Priority
+  codename?: string | null
+  contractLabel: string
+  hoursBudget: number
+  billingLabel: string
+  drpsTags: string[]
+  rtirTicketId: string | null
+  irisCaseId: string | null
+}
+
+export type CasePatch = Partial<CaseInput & Pick<Incident, 'status' | 'stepIndex' | 'analysisTaskIndex'>>
+
+export interface TeamInput {
+  leadId: number | null
+  leadRole?: string
+  analysts: { userId: number; caseRole: string }[]
+}
+
+export interface Member {
+  id: number
+  username: string
+  displayName: string
+  email: string | null
+  jobTitle: string | null
+  avatarColor: AvatarColor
+  role: Role
+  isActive: boolean
+  planningOrder: number
+  lastLoginAt: string | null
+}
+
+export interface MemberInput {
+  username?: string
+  displayName: string
+  email: string | null
+  jobTitle: string | null
+  avatarColor: AvatarColor
+  isActive?: boolean
+}
+
+export interface Contact {
+  id: number
+  clientId: number
+  name: string
+  title: string | null
+  email: string | null
+  phone: string | null
+}
+
+export interface Client {
+  id: number
+  name: string
+  contacts: Contact[]
+}
+
+export interface TimeRange {
+  /** ISO date */
+  day: string
+  /** HH:MM */
+  start: string
+  end: string
+}
+
+export interface TimeEntryInput extends TimeRange {
+  caseId: number
+  userId?: number
+  comment: string
+}
+
+export interface TimeEntry {
+  id: number
+  caseId: number
+  caseReference: string
+  caseCodename: string
+  userId: number
+  userName: string
+  day: string
+  start: string
+  end: string
+  startedAt: string
+  endedAt: string
+  rawMinutes: number
+  hoursWeighted: number
+  comment: string
+}
+
+export interface WeightPreview {
+  startedAt: string
+  endedAt: string
+  rawMinutes: number
+  hoursWeighted: number
+  /** Minutes per coefficient, e.g. { "1": 120, "1.5": 60 } */
+  breakdown: Record<string, number>
+}
+
+export interface RotationSlot {
+  key: string
+  label: string
+  members: string[]
+}
+
+export interface Overview {
+  kpis: {
+    activeCases: number
+    p1Cases: number
+    weightedHoursThisWeek: number
+    availableToday: number
+    teamSize: number
+  }
+  weeklyHours: { weekStart: string; hoursWeighted: number }[]
+  closedCases: Incident[]
+  rotation: RotationSlot[]
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ActivityEntry } from '@/types/portal'
+import { formatDayTime } from '@/domain/format'
 import PanelCard from '@/components/ui/PanelCard.vue'
 
 defineProps<{ entries: ActivityEntry[] }>()
@@ -7,19 +8,20 @@ defineProps<{ entries: ActivityEntry[] }>()
 
 <template>
   <PanelCard title="Activity log">
-    <ol class="log">
-      <li v-for="(entry, index) in entries" :key="index" class="entry">
-        <time class="entry__time mono">{{ entry.time }}</time>
+    <ol v-if="entries.length" class="log">
+      <li v-for="entry in entries" :key="entry.id" class="entry">
+        <time class="entry__time mono" :datetime="entry.at">{{ formatDayTime(entry.at) }}</time>
         <span class="entry__rail" aria-hidden="true">
           <span class="entry__dot" :class="`entry__dot--${entry.tone}`" />
           <span class="entry__line" />
         </span>
         <div>
           <p class="entry__title">{{ entry.title }}</p>
-          <p class="entry__body">{{ entry.body }}</p>
+          <p class="entry__body">{{ entry.body }} <span class="entry__actor">— {{ entry.actorLabel }}</span></p>
         </div>
       </li>
     </ol>
+    <p v-else class="entry__body">No activity yet.</p>
   </PanelCard>
 </template>
 
@@ -32,7 +34,7 @@ defineProps<{ entries: ActivityEntry[] }>()
 
 .entry {
   display: grid;
-  grid-template-columns: 88px 18px minmax(0, 1fr);
+  grid-template-columns: 104px 18px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   padding-bottom: 16px;
@@ -44,6 +46,7 @@ defineProps<{ entries: ActivityEntry[] }>()
 
 .entry__time {
   padding-top: 1px;
+  white-space: nowrap;
   font-size: 11.5px;
   text-align: right;
   color: var(--c-ink-subtle);
@@ -94,5 +97,8 @@ defineProps<{ entries: ActivityEntry[] }>()
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--c-ink-muted);
+}
+.entry__actor {
+  color: var(--c-ink-subtle);
 }
 </style>

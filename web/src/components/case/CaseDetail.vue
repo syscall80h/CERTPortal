@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, toRef } from 'vue'
-import { storeToRefs } from 'pinia'
+import { computed, onMounted, ref, watch } from 'vue'
 import { CircleAlert } from 'lucide-vue-next'
-import type { CaseDetails, Incident } from '@/types/portal'
+import type { CaseDetail } from '@/types/portal'
+import { casesApi } from '@/services/api'
+import { errorMessage } from '@/services/http'
 import { usePortalStore } from '@/stores/portal'
-import { getPortalService } from '@/services/portalService'
-import { useActionDrawer } from '@/composables/useActionDrawer'
-import { useCaseActions, type CaseAction } from '@/composables/useCaseActions'
-import PanelCard from '@/components/ui/PanelCard.vue'
-import BaseButton from '@/components/ui/BaseButton.vue'
+import { useSessionStore } from '@/stores/session'
+import { canEditCase } from '@/domain/permissions'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import DocumentsTable from '@/components/reports/DocumentsTable.vue'
-import CollectorAlert from './CollectorAlert.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue'
+import TimeEntryDrawer from '@/components/hours/TimeEntryDrawer.vue'
 import CaseSummary from './CaseSummary.vue'
 import CaseActionsPanel from './CaseActionsPanel.vue'
 import CaseTeamPanel from './CaseTeamPanel.vue'
@@ -19,90 +18,102 @@ import HoursPanel from './HoursPanel.vue'
 import TimelinePanel from './TimelinePanel.vue'
 import ProcessSteps from './ProcessSteps.vue'
 import ActivityLog from './ActivityLog.vue'
+import CaseFormDrawer from './CaseFormDrawer.vue'
+import CaseTeamDrawer from './CaseTeamDrawer.vue'
+import CaseContactsDrawer from './CaseContactsDrawer.vue'
+import CloseCaseDrawer from './CloseCaseDrawer.vue'
 
-const props = defineProps<{ incident: Incident }>()
-
+const props = defineProps<{ id: number }>()
 const store = usePortalStore()
-const { collector } = storeToRefs(store)
-const drawer = useActionDrawer()
-const { actions, reassign } = useCaseActions(toRef(props, 'incident'))
+const session = useSessionStore()
 
-const documents = computed(() => store.documentsForCase(props.incident.id))
-const drawerContext = computed(() => `${props.incident.id} · ${props.incident.codename}`)
+const detail = ref<CaseDetail | null>(null)
+const state = ref<'loading' | 'ready' | 'error'>('loading')
+const loadError = ref('')
 
-const details = ref<CaseDetails | null>(null)
-const detailsState = ref<'loading' | 'ready' | 'error'>('loading')
+type DrawerName = 'edit' | 'team' | 'contacts' | 'close' | 'hours'
+const drawer = ref<DrawerName | null>(null)
 
-/** Analysts, timeline and activity come from a second, per-case request. */
-async function loadDetails(): Promise<void> {
-  detailsState.value = 'loading'
+async function load(): Promise<void> {
+  state.value = detail.value ? 'ready' : 'loading'
   try {
-    details.value = await getPortalService().fetchCaseDetails(props.incident.id)
-    detailsState.value = 'ready'
-  } catch {
-    detailsState.value = 'error'
+    detail.value = await casesApi.get(props.id)
+    state.value = 'ready'
+  } catch (error) {
+    loadError.value = errorMessage(error)
+    state.value = 'error'
   }
 }
 
-onMounted(loadDetails)
+onMounted(load)
 
-function openAction(action: CaseAction): void {
-  drawer.open(action.drawer, drawerContext.value)
+// Changes made elsewhere (e.g. advancing from a table) bump lastActivityAt: refresh.
+watch(
+  () => store.findIncident(props.id)?.lastActivityAt,
+  (next, previous) => {
+    if (previous && next && next !== detail.value?.lastActivityAt) void load()
+  },
+)
+
+const canEdit = computed(() => canEditCase(session.user, detail.value))
+const canManage = computed(() => session.can('lead'))
+const canLogHours = computed(() => session.can('analyst'))
+
+function applied(updated: CaseDetail | undefined): void {
+  if (updated) detail.value = updated
+  drawer.value = null
 }
 
-function openActionById(id: string): void {
-  const action = actions.value.find((item) => item.id === id)
-  if (action) openAction(action)
+async function afterHoursLogged(): Promise<void> {
+  drawer.value = null
+  await load()
+  store.remember(detail.value!)
 }
 </script>
 
 <template>
-  <div class="case">
-    <CollectorAlert v-if="collector && !collector.online" :collector="collector" />
-
-    <CaseSummary :incident="incident" />
+  <LoadingSkeleton v-if="state === 'loading'" :rows="4" />
+  <div v-else-if="state === 'error' || !detail" class="case-error" role="alert">
+    <EmptyState :icon="CircleAlert" title="This case could not be loaded" :description="loadError">
+      <BaseButton @click="load">Retry</BaseButton>
+    </EmptyState>
+  </div>
+  <div v-else class="case">
+    <CaseSummary :incident="detail" :can-edit="canEdit" @changed="applied" />
 
     <div class="case__columns">
       <div class="case__side">
-        <CaseActionsPanel :actions="actions" @select="openAction" />
+        <CaseActionsPanel
+          :can-edit="canEdit"
+          :can-log-hours="canLogHours"
+          :closed="detail.status === 'cleaning' || detail.status === 'billing'"
+          @edit="drawer = 'edit'"
+          @log-hours="drawer = 'hours'"
+          @close-case="drawer = 'close'"
+        />
         <CaseTeamPanel
-          v-if="details"
-          :incident="incident"
-          :analysts="details.analysts"
-          @reassign="drawer.open(reassign, drawerContext)"
+          :incident="detail"
+          :can-manage="canManage"
+          @edit-team="drawer = 'team'"
+          @edit-contacts="drawer = 'contacts'"
         />
       </div>
 
       <div class="case__main">
         <div class="case__charts">
-          <HoursPanel :incident="incident" class="case__hours" />
-          <TimelinePanel
-            v-if="details"
-            :timeline="details.timeline"
-            :days-open="incident.daysOpen"
-            class="case__timeline"
-            @export="openActionById('export-timeline')"
-          />
-          <PanelCard v-else title="Timeline" class="case__timeline">
-            <div v-if="detailsState === 'loading'" class="placeholder" aria-busy="true" aria-label="Loading timeline" />
-            <EmptyState v-else :icon="CircleAlert" title="Case details could not be loaded">
-              <BaseButton size="sm" @click="loadDetails">Retry</BaseButton>
-            </EmptyState>
-          </PanelCard>
+          <HoursPanel :incident="detail" class="case__hours" />
+          <TimelinePanel :incident="detail" class="case__timeline" />
         </div>
-
-        <ProcessSteps :incident="incident" />
-
-        <PanelCard title="Reports & documents" flush>
-          <template #actions>
-            <BaseButton size="sm" @click="openActionById('generate-report')">Generate report</BaseButton>
-          </template>
-          <DocumentsTable :documents="documents" caption="Case reports and documents" />
-        </PanelCard>
-
-        <ActivityLog v-if="details" :entries="details.activity" />
+        <ProcessSteps :incident="detail" />
+        <ActivityLog :entries="detail.activity" />
       </div>
     </div>
+
+    <CaseFormDrawer :open="drawer === 'edit'" :incident="detail" @close="drawer = null" @saved="applied" />
+    <CaseTeamDrawer :open="drawer === 'team'" :incident="detail" @close="drawer = null" @saved="applied" />
+    <CaseContactsDrawer :open="drawer === 'contacts'" :incident="detail" @close="drawer = null" @saved="applied" />
+    <CloseCaseDrawer :open="drawer === 'close'" :incident="detail" @close="drawer = null" @saved="applied" />
+    <TimeEntryDrawer :open="drawer === 'hours'" :case-id="detail.id" @close="drawer = null" @saved="afterHoursLogged" />
   </div>
 </template>
 
@@ -112,6 +123,12 @@ function openActionById(id: string): void {
   flex-direction: column;
   gap: 18px;
   animation: fade-in 250ms var(--ease-out);
+}
+
+.case-error {
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-card);
 }
 
 .case__columns {
@@ -149,11 +166,5 @@ function openActionById(id: string): void {
 
 .case__timeline {
   flex: 1.6 1 320px;
-}
-
-.placeholder {
-  height: 190px;
-  border-radius: 8px;
-  background: var(--c-blue-50);
 }
 </style>

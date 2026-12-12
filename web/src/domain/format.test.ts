@@ -43,3 +43,10 @@ describe('initials', () => {
     expect(initials('K. Oyelaran')).toBe('KO')
   })
 })
+
+describe('describeBreakdown', () => {
+  it('lists the rates in order', async () => {
+    const { describeBreakdown } = await import('./hours')
+    expect(describeBreakdown({ '1.5': 60, '1': 90 })).toBe('1.5h office hours ×1 + 1h night ×1.5')
+  })
+})

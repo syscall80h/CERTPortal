@@ -45,3 +45,7 @@
 .data-table tbody tr:hover {
   background: var(--c-blue-50);
 }
+
+.table-scroll {
+  overflow-x: auto;
+}

@@ -22,7 +22,7 @@ const steps = computed(() =>
       label,
       number: index + 1,
       state: stepState,
-      meta: stepState === 'done' ? 'Done' : stepState === 'current' ? `In progress · ${props.incident.lead}` : 'To do',
+      meta: stepState === 'done' ? 'Done' : stepState === 'current' ? props.incident.lead ? `In progress · ${props.incident.lead.name}` : 'In progress' : 'To do',
       tasks:
         index === ANALYSIS_STEP_INDEX
           ? ANALYSIS_TASKS.map((task, taskIndex) => ({

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowRight, SearchX } from 'lucide-vue-next'
 import type { Incident } from '@/types/portal'
-import { nextStepLabel } from '@/domain/incident'
+import { PROCESS_STEPS, nextStepLabel } from '@/domain/incident'
 import { formatRelative } from '@/domain/format'
 import { useNow } from '@/composables/useNow'
 import { useIncidentCommands } from '@/composables/useIncidentCommands'
@@ -15,7 +15,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 withDefaults(
   defineProps<{
     incidents: Incident[]
-    /** Show the next step as a button that advances the case. */
+    /** Show the next step as a button that advances the case (leads; analysts on their own cases are checked by the API). */
     canAdvance?: boolean
     caption: string
   }>(),
@@ -54,26 +54,28 @@ const commands = useIncidentCommands()
         <tr v-for="incident in incidents" :key="incident.id" class="row">
           <td>
             <div class="incident__ids">
-              <span class="incident__id mono">{{ incident.id }}</span>
+              <span class="incident__id mono">{{ incident.reference }}</span>
               <PriorityTag :priority="incident.priority" />
             </div>
             <RouterLink :to="{ name: 'incident', params: { id: incident.id } }" class="incident__link">
               {{ incident.codename }}
             </RouterLink>
-            <div class="incident__meta">{{ incident.client }} · {{ incident.type }}</div>
+            <div class="incident__meta">{{ incident.client.name }} · {{ incident.incidentType }}</div>
           </td>
           <td class="muted">{{ formatRelative(incident.lastActivityAt, now) }}</td>
           <td><StatusBadge :status="incident.status" /></td>
-          <td><HoursMeter :used="incident.hoursUsed" :budget="incident.hoursBudget" /></td>
+          <td><HoursMeter :used="incident.hoursWeighted" :budget="incident.hoursBudget" /></td>
           <td>
-            <div class="lead">
-              <PersonAvatar :name="incident.lead" />
-              <span class="lead__name">{{ incident.lead }}</span>
+            <div v-if="incident.lead" class="lead">
+              <PersonAvatar :name="incident.lead.name" />
+              <span class="lead__name">{{ incident.lead.name }}</span>
             </div>
+            <span v-else class="muted">Unassigned</span>
           </td>
           <td>
+            <span v-if="incident.stepIndex >= PROCESS_STEPS.length - 1" class="next-step">Last step</span>
             <button
-              v-if="canAdvance"
+              v-else-if="canAdvance"
               type="button"
               class="advance"
               :aria-label="`Advance ${incident.codename} to ${nextStepLabel(incident)}`"

@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Files, LayoutDashboard, Plug, ShieldAlert, Users } from 'lucide-vue-next'
+import { Building2, Clock, LayoutDashboard, LogOut, ShieldAlert, Users } from 'lucide-vue-next'
+import type { Section } from '@/router'
 import { usePortalStore } from '@/stores/portal'
-import { formatDayTime } from '@/domain/format'
+import { ROLE_LABELS, useSessionStore } from '@/stores/session'
 import PersonAvatar from '@/components/ui/PersonAvatar.vue'
 
 interface NavItem {
   to: string
   label: string
   icon: Component
-  section?: string
+  section: Section
   count?: number
 }
 
 const route = useRoute()
+const router = useRouter()
 const store = usePortalStore()
-const { activeIncidents, collector, loadState } = storeToRefs(store)
+const session = useSessionStore()
+const { activeIncidents, loadState } = storeToRefs(store)
+const { user } = storeToRefs(session)
 
 const operations = computed<NavItem[]>(() => [
   { to: '/', label: 'Overview', icon: LayoutDashboard, section: 'overview' },
@@ -28,27 +32,31 @@ const operations = computed<NavItem[]>(() => [
     section: 'incidents',
     count: loadState.value === 'ready' ? activeIncidents.value.length : undefined,
   },
-  { to: '/reports', label: 'Reports', icon: Files, section: 'reports' },
+  ...(session.can('analyst') ? [{ to: '/hours', label: 'My hours', icon: Clock, section: 'hours' as const }] : []),
 ])
 
-const organization: NavItem[] = [
-  { to: '/team', label: 'Team & on-call', icon: Users, section: 'team' },
-  // No integrations screen yet; the design links it to the reports library.
-  { to: '/reports', label: 'Integrations', icon: Plug },
-]
+const organization = computed<NavItem[]>(() => [
+  { to: '/team', label: 'Team', icon: Users, section: 'team' },
+  { to: '/clients', label: 'Clients & contacts', icon: Building2, section: 'clients' },
+])
 
 function isCurrent(item: NavItem): boolean {
-  return item.section !== undefined && route.meta.section === item.section
+  return route.meta.section === item.section
+}
+
+async function signOut(): Promise<void> {
+  await session.logout().catch(() => undefined)
+  await router.push({ name: 'login' })
 }
 </script>
 
 <template>
   <aside class="sidebar">
-    <RouterLink to="/" class="brand" aria-label="DFIR Portal home">
+    <RouterLink to="/" class="brand" aria-label="CERTPortal home">
       <span class="brand__mark mono" aria-hidden="true">DF</span>
       <span class="brand__text">
-        <span class="brand__name">DFIR Portal</span>
-        <span class="brand__env mono">v2.4 · prod</span>
+        <span class="brand__name">CERTPortal</span>
+        <span class="brand__env mono">DFIR operations</span>
       </span>
     </RouterLink>
 
@@ -84,20 +92,15 @@ function isCurrent(item: NavItem): boolean {
     </nav>
 
     <div class="sidebar__footer">
-      <div v-if="collector" class="collector" :title="collector.name">
-        <p class="collector__name">
-          <span class="collector__dot" :class="{ 'collector__dot--offline': !collector.online }" aria-hidden="true" />
-          <span class="collector__label">{{ collector.name }}</span>
-          <span class="visually-hidden">{{ collector.online ? 'online' : 'offline' }}</span>
-        </p>
-        <p class="collector__seen mono">last online · {{ formatDayTime(collector.lastSeenAt) }}</p>
-      </div>
-      <div class="user">
-        <PersonAvatar name="M. Ferrand" :size="30" accent="blue" />
+      <div v-if="user" class="user">
+        <PersonAvatar :name="user.displayName" :size="30" :accent="user.isBreakGlass ? 'red' : 'blue'" />
         <div class="user__text">
-          <p class="user__name">M. Ferrand</p>
-          <p class="user__role">DFIR team lead</p>
+          <p class="user__name">{{ user.displayName }}</p>
+          <p class="user__role">{{ ROLE_LABELS[user.role] }}</p>
         </div>
+        <button type="button" class="user__signout" aria-label="Sign out" title="Sign out" @click="signOut">
+          <LogOut :size="15" aria-hidden="true" />
+        </button>
       </div>
     </div>
   </aside>
@@ -282,7 +285,26 @@ function isCurrent(item: NavItem): boolean {
 }
 
 .user__text {
+  flex: 1;
   min-width: 0;
+}
+
+.user__signout {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-side-line);
+  border-radius: 8px;
+  background: none;
+  color: var(--c-side-muted);
+}
+
+.user__signout:hover {
+  background: var(--c-side-hover);
+  color: var(--c-side-text);
 }
 
 .user__name {
@@ -332,6 +354,10 @@ function isCurrent(item: NavItem): boolean {
   .sidebar__footer {
     align-items: center;
     padding: 14px 0;
+  }
+
+  .user {
+    flex-direction: column;
   }
 }
 </style>

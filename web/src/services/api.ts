@@ -1,0 +1,69 @@
+import { http } from './http'
+import type {
+  CaseDetail,
+  CaseInput,
+  CasePatch,
+  Client,
+  Contact,
+  Incident,
+  Member,
+  MemberInput,
+  Overview,
+  SessionInfo,
+  TeamInput,
+  TimeEntry,
+  TimeEntryInput,
+  TimeRange,
+  WeightPreview,
+} from '@/types/portal'
+
+export function query(params: Record<string, string | number | undefined>): string {
+  const entries = Object.entries(params).filter((entry): entry is [string, string | number] => entry[1] !== undefined)
+  return entries.length ? `?${new URLSearchParams(entries.map(([key, value]) => [key, String(value)]))}` : ''
+}
+
+export const authApi = {
+  me: () => http.get<SessionInfo>('/auth/me'),
+  login: (username: string, password: string) => http.post<SessionInfo>('/auth/login', { username, password }),
+  breakGlass: (password: string) => http.post<SessionInfo>('/auth/break-glass', { password }),
+  logout: () => http.post<void>('/auth/logout'),
+}
+
+export const casesApi = {
+  list: () => http.get<Incident[]>('/cases'),
+  get: (id: number) => http.get<CaseDetail>(`/cases/${id}`),
+  create: (body: CaseInput) => http.post<CaseDetail>('/cases', body),
+  update: (id: number, patch: CasePatch) => http.patch<CaseDetail>(`/cases/${id}`, patch),
+  setTeam: (id: number, body: TeamInput) => http.put<CaseDetail>(`/cases/${id}/team`, body),
+  setContacts: (id: number, links: { contactId: number; isPm: boolean }[]) =>
+    http.put<CaseDetail>(`/cases/${id}/contacts`, links),
+}
+
+export const overviewApi = {
+  get: () => http.get<Overview>('/overview'),
+}
+
+export const membersApi = {
+  list: () => http.get<Member[]>('/members'),
+  create: (body: MemberInput & { username: string }) => http.post<Member>('/members', body),
+  update: (id: number, body: Partial<MemberInput> & { planningOrder?: number }) =>
+    http.patch<Member>(`/members/${id}`, body),
+}
+
+export const clientsApi = {
+  list: () => http.get<Client[]>('/clients'),
+  create: (name: string) => http.post<Client>('/clients', { name }),
+  rename: (id: number, name: string) => http.patch<Client>(`/clients/${id}`, { name }),
+  createContact: (body: Omit<Contact, 'id'>) => http.post<Contact>('/contacts', body),
+  updateContact: (id: number, body: Omit<Contact, 'id'>) => http.put<Contact>(`/contacts/${id}`, body),
+  deleteContact: (id: number) => http.delete(`/contacts/${id}`),
+}
+
+export const timeApi = {
+  list: (params: { userId?: number; caseId?: number; from?: string; to?: string }) =>
+    http.get<TimeEntry[]>(`/time-entries${query(params)}`),
+  preview: (range: TimeRange) => http.post<WeightPreview>('/time-entries/preview', range),
+  create: (body: TimeEntryInput) => http.post<TimeEntry>('/time-entries', body),
+  update: (id: number, body: TimeEntryInput) => http.put<TimeEntry>(`/time-entries/${id}`, body),
+  remove: (id: number) => http.delete(`/time-entries/${id}`),
+}

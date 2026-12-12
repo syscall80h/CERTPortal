@@ -1,8 +1,55 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import type { CaseDetail, Incident, Overview } from '@/types/portal'
 import { usePortalStore } from './portal'
-import { createMockPortalService, setPortalService, type PortalService } from '@/services/portalService'
-import { PROCESS_STEPS } from '@/domain/incident'
+
+const api = vi.hoisted(() => ({
+  casesApi: { list: vi.fn(), update: vi.fn(), create: vi.fn(), setTeam: vi.fn(), setContacts: vi.fn() },
+  overviewApi: { get: vi.fn() },
+  membersApi: { list: vi.fn() },
+  clientsApi: { list: vi.fn() },
+}))
+vi.mock('@/services/api', () => api)
+
+function incident(id: number, overrides: Partial<Incident> = {}): Incident {
+  return {
+    id,
+    reference: `INC-${String(id).padStart(4, '0')}`,
+    codename: `CASE ${id}`,
+    client: { id: 1, name: 'Groupe Verdier' },
+    incidentType: 'Ransomware',
+    priority: 'P2',
+    status: 'ongoing',
+    stepIndex: 0,
+    analysisTaskIndex: 0,
+    openedOn: '2026-12-01',
+    closedAt: null,
+    lastActivityAt: `2026-12-0${id}T10:00:00Z`,
+    daysOpen: 3,
+    hoursBudget: 100,
+    hoursRaw: 10,
+    hoursWeighted: 12,
+    lead: { id: 9, name: 'M. Ferrand' },
+    projectManager: null,
+    contractLabel: '',
+    billingLabel: '',
+    drpsTags: [],
+    rtirTicketId: null,
+    irisCaseId: null,
+    ...overrides,
+  }
+}
+
+const OVERVIEW: Overview = {
+  kpis: { activeCases: 2, p1Cases: 1, weightedHoursThisWeek: 4, availableToday: 1, teamSize: 3 },
+  weeklyHours: [],
+  closedCases: [],
+  rotation: [],
+}
+
+function detailOf(summary: Incident): CaseDetail {
+  return { ...summary, team: [], contacts: [], activity: [], dailyHours: [] }
+}
 
 async function loadedStore() {
   const store = usePortalStore()
@@ -13,18 +60,26 @@ async function loadedStore() {
 describe('portal store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    setPortalService(createMockPortalService({ latencyMs: 0, actionLatencyMs: 0 }))
+    vi.resetAllMocks()
+    api.casesApi.list.mockResolvedValue([
+      incident(1, { priority: 'P1' }),
+      incident(3, { client: { id: 2, name: 'Axelia Santé' }, lead: null }),
+      incident(2, { status: 'billing', hoursWeighted: 80 }),
+    ])
+    api.overviewApi.get.mockResolvedValue(OVERVIEW)
+    api.membersApi.list.mockResolvedValue([])
+    api.clientsApi.list.mockResolvedValue([])
   })
 
-  it('loads the snapshot', async () => {
+  it('loads cases, figures, members and clients', async () => {
     const store = await loadedStore()
     expect(store.loadState).toBe('ready')
-    expect(store.incidents).toHaveLength(6)
+    expect(store.incidents).toHaveLength(3)
+    expect(store.overview?.kpis.teamSize).toBe(3)
   })
 
   it('reports a failed load as an error, not as empty data', async () => {
-    const failing = { ...createMockPortalService(), fetchSnapshot: () => Promise.reject(new Error('API down')) }
-    setPortalService(failing as PortalService)
+    api.casesApi.list.mockRejectedValue(new Error('API down'))
     const store = await loadedStore()
     expect(store.loadState).toBe('error')
     expect(store.loadError).toBe('API down')
@@ -32,69 +87,74 @@ describe('portal store', () => {
 
   it('counts every incident except billing as active', async () => {
     const store = await loadedStore()
-    expect(store.activeIncidents.map((incident) => incident.id)).not.toContain('INC-2458')
-    expect(store.activeIncidents).toHaveLength(5)
+    expect(store.activeIncidents.map((item) => item.id)).toEqual([1, 3])
   })
 
-  it('totals hours across all incidents', async () => {
+  it('totals weighted hours and budgets over active incidents only', async () => {
     const store = await loadedStore()
-    expect(store.hoursTotals).toEqual({ used: 1071, budget: 1834 })
+    expect(store.hoursTotals).toEqual({ used: 24, budget: 200 })
   })
 
-  it('filters by status and by query together', async () => {
+  it('sorts by latest activity and filters by status and search', async () => {
     const store = await loadedStore()
-    store.statusFilter = 'ongoing'
-    expect(store.filteredIncidents.map((incident) => incident.id)).toEqual(['INC-2481', 'INC-2452'])
+    expect(store.filteredIncidents.map((item) => item.id)).toEqual([3, 2, 1])
 
-    store.query = 'vialta'
-    expect(store.filteredIncidents.map((incident) => incident.id)).toEqual(['INC-2452'])
+    store.statusFilter = 'billing'
+    expect(store.filteredIncidents.map((item) => item.id)).toEqual([2])
 
     store.resetFilters()
-    expect(store.filteredIncidents).toHaveLength(6)
-  })
-
-  it('sorts filtered incidents by latest activity first', async () => {
-    const store = await loadedStore()
-    expect(store.filteredIncidents.map((incident) => incident.id)).toEqual([
-      'INC-2481',
-      'INC-2479',
-      'INC-2470',
-      'INC-2452',
-      'INC-2464',
-      'INC-2458',
-    ])
-  })
-
-  it('matches the query against codename, id, client, type and lead', async () => {
-    const store = await loadedStore()
-    for (const needle of ['pale horizon', 'inc-2470', 'axelia', 'bec', 'oyelaran']) {
-      store.query = needle
-      expect(store.filteredIncidents.length, needle).toBeGreaterThan(0)
-    }
-    store.query = 'no such case'
-    expect(store.filteredIncidents).toHaveLength(0)
+    store.query = 'axelia'
+    expect(store.filteredIncidents.map((item) => item.id)).toEqual([3])
+    store.query = 'inc-0001'
+    expect(store.filteredIncidents.map((item) => item.id)).toEqual([1])
+    store.query = 'ferrand'
+    expect(store.filteredIncidents.map((item) => item.id)).toEqual([2, 1])
   })
 
   it('counts incidents per status', async () => {
     const store = await loadedStore()
-    expect(store.statusCounts).toEqual({ all: 6, new: 1, ongoing: 2, pending: 1, cleaning: 1, billing: 1 })
+    expect(store.statusCounts.all).toBe(3)
+    expect(store.statusCounts.ongoing).toBe(2)
+    expect(store.statusCounts.billing).toBe(1)
   })
 
-  it('advances an incident one step and stops at the last step', async () => {
+  it('advances to the next step and keeps the list in step with the API answer', async () => {
     const store = await loadedStore()
-    await store.advanceIncident('INC-2481')
-    expect(store.findIncident('INC-2481')?.stepIndex).toBe(2)
+    api.casesApi.update.mockImplementation(async (id: number, patch: Partial<Incident>) =>
+      detailOf({ ...store.findIncident(id)!, ...patch, lastActivityAt: '2026-12-12T09:00:00Z' }),
+    )
 
-    await store.advanceIncident('INC-2458')
-    expect(store.findIncident('INC-2458')?.stepIndex).toBe(PROCESS_STEPS.length - 1)
+    await store.advanceIncident(1)
+
+    expect(api.casesApi.update).toHaveBeenCalledWith(1, { stepIndex: 1 })
+    expect(store.findIncident(1)?.stepIndex).toBe(1)
+    expect(store.filteredIncidents[0]?.id).toBe(1)
+    expect(store.findIncident(1)).not.toHaveProperty('team')
   })
 
-  it('changes status and refreshes last activity', async () => {
+  it('adds a created case to the list', async () => {
     const store = await loadedStore()
-    const before = store.findIncident('INC-2470')!.lastActivityAt
-    await store.setIncidentStatus('INC-2470', 'ongoing')
-    const after = store.findIncident('INC-2470')!
-    expect(after.status).toBe('ongoing')
-    expect(new Date(after.lastActivityAt).getTime()).toBeGreaterThan(new Date(before).getTime())
+    api.casesApi.create.mockResolvedValue(detailOf(incident(4)))
+    await store.createIncident({
+      clientId: 1,
+      incidentType: 'BEC',
+      priority: 'P2',
+      contractLabel: '',
+      hoursBudget: 0,
+      billingLabel: '',
+      drpsTags: [],
+      rtirTicketId: null,
+      irisCaseId: null,
+    })
+    expect(store.incidents.map((item) => item.id)).toContain(4)
+  })
+
+  it('forgets everything on sign-out', async () => {
+    const store = await loadedStore()
+    store.query = 'x'
+    store.clear()
+    expect(store.incidents).toEqual([])
+    expect(store.loadState).toBe('idle')
+    expect(store.query).toBe('')
   })
 })
