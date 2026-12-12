@@ -12,6 +12,7 @@ defineProps<{ slots: RotationSlot[] }>()
     </div>
   </dl>
   <p v-else class="rotation__empty">Plan on-call, coordination and triage in the planning to see this week's rotation.</p>
+  <RouterLink to="/planning" class="rotation__link">Open the planning</RouterLink>
 </template>
 
 <style scoped>
@@ -37,6 +38,14 @@ defineProps<{ slots: RotationSlot[] }>()
   margin: 0;
   font-weight: 600;
   text-align: right;
+}
+
+.rotation__link {
+  display: inline-block;
+  margin-top: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--c-blue);
 }
 
 .rotation__empty {

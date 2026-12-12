@@ -9,6 +9,11 @@ import type {
   Member,
   MemberInput,
   Overview,
+  Planning,
+  PlanningCell,
+  PlanningTask,
+  TaskType,
+  TaskTypeInput,
   SessionInfo,
   TeamInput,
   TimeEntry,
@@ -48,6 +53,7 @@ export const membersApi = {
   create: (body: MemberInput & { username: string }) => http.post<Member>('/members', body),
   update: (id: number, body: Partial<MemberInput> & { planningOrder?: number }) =>
     http.patch<Member>(`/members/${id}`, body),
+  order: (memberIds: number[]) => http.put<Member[]>('/members/order', { memberIds }),
 }
 
 export const clientsApi = {
@@ -66,4 +72,18 @@ export const timeApi = {
   create: (body: TimeEntryInput) => http.post<TimeEntry>('/time-entries', body),
   update: (id: number, body: TimeEntryInput) => http.put<TimeEntry>(`/time-entries/${id}`, body),
   remove: (id: number) => http.delete(`/time-entries/${id}`),
+}
+
+export const taskTypesApi = {
+  list: () => http.get<TaskType[]>('/task-types'),
+  create: (body: TaskTypeInput) => http.post<TaskType>('/task-types', body),
+  update: (id: number, body: TaskTypeInput) => http.put<TaskType>(`/task-types/${id}`, body),
+}
+
+export const planningApi = {
+  get: (year: number) => http.get<Planning>(`/planning${query({ year })}`),
+  set: (body: { cells: PlanningCell[]; taskTypeId: number; confirmed: boolean; note: string }) =>
+    http.put<PlanningTask[]>('/planning/cells', body),
+  clear: (cells: PlanningCell[]) => http.post<void>('/planning/clear', { cells }),
+  confirm: (cells: PlanningCell[], confirmed = true) => http.post<PlanningTask[]>('/planning/confirm', { cells, confirmed }),
 }

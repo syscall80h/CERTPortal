@@ -212,3 +212,34 @@ export interface Overview {
   closedCases: Incident[]
   rotation: RotationSlot[]
 }
+
+export interface TaskType {
+  id: number
+  key: string | null
+  name: string
+  shortLabel: string
+  color: string
+  tentativeColor: string | null
+  isActive: boolean
+  sortOrder: number
+}
+
+export type TaskTypeInput = Omit<TaskType, 'id' | 'key'>
+
+export interface PlanningCell {
+  userId: number
+  day: string
+}
+
+export interface PlanningTask extends PlanningCell {
+  taskTypeId: number
+  confirmed: boolean
+  note: string
+}
+
+export interface Planning {
+  year: number
+  holidays: { day: string; name: string }[]
+  members: { id: number; displayName: string; avatarColor: AvatarColor; planningOrder: number }[]
+  tasks: PlanningTask[]
+}

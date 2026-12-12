@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import Case, CaseActivity, CaseContact, CaseMember, Client, Contact, TimeEntry, User
+from app.models import Case, CaseActivity, CaseContact, CaseMember, Client, Contact, PlanningTask, TaskType, TimeEntry, User
+from app.services.holidays import is_holiday
 from app.services.weighting import weigh
 
 MEMBERS = [
@@ -114,3 +115,32 @@ def seed(db: Session) -> None:
                     )
                 )
                 db.flush()
+
+    seed_planning(db, today)
+
+
+# Weekly pattern per member, Monday to Friday, by task type key.
+PLANNING_PATTERN = {
+    "mferrand": ["coordination"] * 5,
+    "snadeau": ["incident", "incident", "irp", "irp", "incident"],
+    "jkerbrat": ["on-call", "on-call", "on-call", "incident", "incident"],
+    "arenaud": ["threat-hunt", "threat-hunt", "incident", "training", "leave"],
+    "lmartin": ["triage", "triage", "incident", "incident", "irp"],
+}
+
+
+def seed_planning(db: Session, today) -> None:
+    types = {task_type.key: task_type for task_type in db.scalars(select(TaskType)) if task_type.key}
+    users = {user.username: user for user in db.scalars(select(User).where(User.username.in_(PLANNING_PATTERN)))}
+    monday = today - timedelta(days=today.weekday())
+    for week in range(-3, 4):
+        for weekday in range(5):
+            day = monday + timedelta(weeks=week, days=weekday)
+            if is_holiday(day):
+                continue
+            for username, pattern in PLANNING_PATTERN.items():
+                task_type = types.get(pattern[weekday])
+                if task_type is None:
+                    continue
+                # Later weeks are still tentative.
+                db.add(PlanningTask(user_id=users[username].id, day=day, task_type_id=task_type.id, confirmed=week < 2))

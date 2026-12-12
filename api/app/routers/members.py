@@ -103,3 +103,19 @@ def update_member(member_id: int, body: MemberUpdate, request: Request, actor: L
     audit.record(db, "member.updated", actor, client_ip(request), member=user.username, fields=sorted(changes))
     db.commit()
     return MemberOut.model_validate(user)
+
+
+class MemberOrder(ApiModel):
+    member_ids: list[int] = Field(min_length=1)
+
+
+@router.put("/order")
+def reorder_members(body: MemberOrder, _: LeadUser, db: DbSession) -> list[MemberOut]:
+    """Sets the column order of the planning: members are listed in the given order."""
+    users = {user.id: user for user in db.scalars(team_members_query().where(User.id.in_(body.member_ids)))}
+    if len(users) != len(set(body.member_ids)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown member in the order")
+    for index, member_id in enumerate(body.member_ids):
+        users[member_id].planning_order = index
+    db.commit()
+    return [MemberOut.model_validate(user) for user in db.scalars(team_members_query())]

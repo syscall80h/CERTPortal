@@ -1,9 +1,9 @@
 from fastapi import APIRouter, FastAPI
 
-from app.routers import auth, cases, clients, members, overview, time_entries
+from app.routers import auth, cases, clients, members, overview, planning, time_entries
 
 api = APIRouter(prefix="/api")
-for module in (auth, members, clients, cases, time_entries, overview):
+for module in (auth, members, clients, cases, time_entries, overview, planning):
     api.include_router(module.router)
 
 

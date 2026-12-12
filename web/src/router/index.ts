@@ -51,6 +51,12 @@ export const router = createRouter({
       meta: { title: 'My hours', crumb: 'CERTPortal / Operations', section: 'hours', minRole: 'analyst' },
     },
     {
+      path: '/planning',
+      name: 'planning',
+      component: () => import('@/views/PlanningView.vue'),
+      meta: { title: 'Planning', crumb: 'CERTPortal / Organization', section: 'planning' },
+    },
+    {
       path: '/team',
       name: 'team',
       component: () => import('@/views/TeamView.vue'),

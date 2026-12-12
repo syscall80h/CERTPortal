@@ -37,14 +37,20 @@ def schema() -> None:
     config.attributes["configure_logger"] = False
     config.attributes["database_url"] = get_settings().database_url
     command.upgrade(config, "head")
+    with engine.connect() as connection:
+        SEEDED_TASK_TYPES.extend(connection.execute(text("SELECT key FROM task_types ORDER BY sort_order")).scalars())
+
+
+# Task type keys the migrations seed, read before the first test empties the tables.
+SEEDED_TASK_TYPES: list[str] = []
 
 
 @pytest.fixture(autouse=True)
-def clean_tables() -> Iterator[None]:
-    yield
+def clean_tables(schema) -> Iterator[None]:
     names = ", ".join(table.name for table in Base.metadata.sorted_tables)
     with get_engine().begin() as connection:
         connection.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+    yield
 
 
 @pytest.fixture

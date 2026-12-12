@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { Pencil, Plus, Users } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Pencil, Plus, Users } from 'lucide-vue-next'
 import type { Member } from '@/types/portal'
+import { membersApi } from '@/services/api'
+import { errorMessage } from '@/services/http'
+import { useToast } from '@/composables/useToast'
 import { usePortalStore } from '@/stores/portal'
 import { ROLE_LABELS, useSessionStore } from '@/stores/session'
 import { formatRelative } from '@/domain/format'
@@ -19,6 +22,7 @@ const store = usePortalStore()
 const session = useSessionStore()
 const { members, overview } = storeToRefs(store)
 const now = useNow()
+const toast = useToast()
 
 const showInactive = ref(false)
 const drawerOpen = ref(false)
@@ -38,6 +42,22 @@ function openEdit(member: Member): void {
   drawerOpen.value = true
 }
 
+/** Moves an active member one place in the planning column order. */
+async function move(member: Member, delta: number): Promise<void> {
+  const order = members.value.filter((item) => item.isActive).map((item) => item.id)
+  const index = order.indexOf(member.id)
+  const target = index + delta
+  if (index < 0 || target < 0 || target >= order.length) return
+  ;[order[index], order[target]] = [order[target]!, order[index]!]
+  try {
+    members.value = await membersApi.order(order)
+  } catch (error) {
+    toast.show(errorMessage(error), 'error')
+  }
+}
+
+const activeIds = computed(() => members.value.filter((member) => member.isActive).map((member) => member.id))
+
 async function onSaved(): Promise<void> {
   drawerOpen.value = false
   await Promise.all([store.refreshMembers(), store.refreshOverview()])
@@ -46,7 +66,13 @@ async function onSaved(): Promise<void> {
 
 <template>
   <div class="team">
-    <PanelCard flush title="Members" :meta="`${members.length - inactiveCount} active`" class="team__members">
+    <PanelCard
+      flush
+      title="Members"
+      :meta="`${members.length - inactiveCount} active`"
+      :description="canManage ? 'The order here is the column order of the planning.' : undefined"
+      class="team__members"
+    >
       <template #actions>
         <label v-if="inactiveCount" class="check check--small">
           <input v-model="showInactive" type="checkbox" />Show inactive ({{ inactiveCount }})
@@ -91,6 +117,28 @@ async function onSaved(): Promise<void> {
               </td>
               <td class="muted">{{ member.lastLoginAt ? formatRelative(member.lastLoginAt, now) : 'Never' }}</td>
               <td v-if="canManage" class="row-actions">
+                <template v-if="member.isActive">
+                  <button
+                    type="button"
+                    class="icon-button"
+                    :aria-label="`Move ${member.displayName} left in the planning`"
+                    title="Earlier in the planning"
+                    :disabled="activeIds[0] === member.id"
+                    @click="move(member, -1)"
+                  >
+                    <ArrowUp :size="14" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-button"
+                    :aria-label="`Move ${member.displayName} right in the planning`"
+                    title="Later in the planning"
+                    :disabled="activeIds.at(-1) === member.id"
+                    @click="move(member, 1)"
+                  >
+                    <ArrowDown :size="14" aria-hidden="true" />
+                  </button>
+                </template>
                 <button type="button" class="icon-button" :aria-label="`Edit ${member.displayName}`" @click="openEdit(member)">
                   <Pencil :size="14" aria-hidden="true" />
                 </button>
@@ -159,6 +207,7 @@ async function onSaved(): Promise<void> {
 }
 
 .row-actions {
+  white-space: nowrap;
   text-align: right;
 }
 

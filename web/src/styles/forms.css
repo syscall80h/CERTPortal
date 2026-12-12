@@ -141,3 +141,8 @@
 .icon-button--danger:hover:not(:disabled) {
   color: var(--c-danger-fg);
 }
+
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

@@ -2,7 +2,7 @@
 import { computed, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Building2, Clock, LayoutDashboard, LogOut, ShieldAlert, Users } from 'lucide-vue-next'
+import { Building2, CalendarDays, Clock, LayoutDashboard, LogOut, ShieldAlert, Users } from 'lucide-vue-next'
 import type { Section } from '@/router'
 import { usePortalStore } from '@/stores/portal'
 import { ROLE_LABELS, useSessionStore } from '@/stores/session'
@@ -36,6 +36,7 @@ const operations = computed<NavItem[]>(() => [
 ])
 
 const organization = computed<NavItem[]>(() => [
+  { to: '/planning', label: 'Planning', icon: CalendarDays, section: 'planning' },
   { to: '/team', label: 'Team', icon: Users, section: 'team' },
   { to: '/clients', label: 'Clients & contacts', icon: Building2, section: 'clients' },
 ])
