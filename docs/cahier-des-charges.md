@@ -1,6 +1,6 @@
 # CERTPortal — Cahier des charges v1
 
-Statut : **à valider** · Rédigé le 12/12/2026 à partir du design « DFIR Portal » et des réponses du 12/12/2026.
+Statut : **validé le 12/12/2026** · Rédigé à partir du design « DFIR Portal » et des réponses du 12/12/2026.
 Le code, les identifiants et l'interface sont en anglais ; ce document est en français pour la validation.
 
 ---
@@ -103,21 +103,31 @@ Fiche : nom. Les cases d'un client sont listés sur sa fiche.
 | --- | --- |
 | Identifiant | `INC-0001`, généré, incrémental |
 | Codename | Généré (deux mots, ex. PALE HORIZON), modifiable avant le premier rapport |
-| Client, type, priorité (P1–P3) | Type pris dans une liste administrable (Ransomware, BEC, Exfiltration…) |
+| Client, type, priorité (P1–P3) | Type = **classification RTIR** du ticket lié (liste lue dans RTIR, §9) |
 | Statut | New · Ongoing · Pending · Cleaning · Billing (Billing = clos côté opérationnel) |
 | Étape | Acquisition → Analysis → Report → Review → Cleaning → Validation, avec sous-tâches d'analyse |
 | Équipe | Un **lead** + des **analystes** (chacun avec un rôle sur le case : forensic, malware, triage…) |
 | Contacts client | Contacts associés au case, dont un **PM** |
-| Contrat | Libellé + **enveloppe d'heures** |
+| Contrat | Libellé + **enveloppe d'heures** (pool) |
 | Facturation | Libellé libre (ex. « Mensuelle · T3 ») |
 | Liens outils | Identifiant de ticket **DFIR-IRIS** et/ou **RTIR** (lien cliquable, titre et statut lus dans l'outil) |
 | Tags DRPS | Liste libre |
 
 ### 6.2 Heures
 
-- Les heures consommées sont la somme des **saisies de temps** : (analyste, case, jour, heures, commentaire).
-- Un analyste saisit ses heures sur ses cases ; le lead peut saisir pour tous.
-- Voir §12, point 1 : pré-remplissage depuis le planning.
+- Écran **« Mes heures »** : chaque analyste saisit le temps passé sur un incident : case, date, **heure de début, heure de fin** (une plage peut passer minuit), commentaire. Le lead peut saisir pour tous.
+- Chaque plage est convertie en **heures pondérées**, décomptées de l'enveloppe du case :
+
+  | Période | Coefficient |
+  | --- | --- |
+  | 08:00 – 18:00 | ×1 |
+  | 18:00 – 21:00 | ×1,2 |
+  | 21:00 – 08:00 | ×1,5 |
+  | Dimanche et jour férié (toute la journée) | ×2 |
+
+  Règles : le calcul se fait minute par minute ; quand plusieurs coefficients s'appliquent, **le plus élevé l'emporte** (pas de cumul) ; le samedi suit les coefficients horaires ; les jours fériés sont ceux de France métropolitaine.
+- Le case affiche les heures **réelles** et **pondérées** ; la consommation de l'enveloppe se base sur les heures pondérées.
+- Le planning ne contient pas d'heures et ne génère aucune saisie.
 
 ### 6.3 Journal d'activité
 
@@ -140,7 +150,7 @@ Restent actives : modifier les métadonnées, réaffecter, changer statut / éta
 
 ### 7.2 Tâches
 
-- **Une tâche par analyste et par jour** : type, statut **provisoire / confirmée**, note courte, **lien optionnel vers un case**.
+- **Une tâche par analyste et par jour** : type, statut **provisoire / confirmée**, note courte. Le type *Incident* signifie que l'analyste est **disponible pour être affecté** à des incidents (il peut en traiter plusieurs) : la cellule ne pointe vers aucun case.
 - La cellule prend la couleur du type ; si le type a une couleur « provisoire » et que la tâche n'est pas confirmée, cette couleur est utilisée (ex. IRP bleu clair → bleu foncé une fois confirmée). Le libellé court du type est écrit dans la cellule.
 - Saisie : clic sur une cellule, ou **sélection d'une plage** (plusieurs jours et/ou analystes, à la souris ou au clavier Maj+flèches), puis choix du type dans un petit panneau. Supprimer vide la cellule.
 - Navigation clavier dans la grille (flèches, Entrée pour éditer, Suppr pour vider).
@@ -176,11 +186,11 @@ Onglet **Admin**, réservé au rôle Admin.
 
      | Outil | Champs |
      | --- | --- |
-     | RTIR | URL, jeton d'API (REST2), file(s) à importer, vérification TLS (oui/non + CA) |
+     | RTIR | URL, jeton d'API (REST2), file des incidents (défaut `Incidents`), champ de classification (défaut `Classification`), vérification TLS (oui/non + CA) |
      | DFIR-IRIS | URL, clé API, vérification TLS (oui/non + CA) |
      | Velociraptor | fichier de configuration client API (`api.config.yaml` : adresse + certificats), généré avec `velociraptor config api_client` |
 
-2. **Types de tâches** du planning (§7.3) et **types d'incident** (§6.1).
+2. **Types de tâches** du planning (§7.3).
 3. **Membres de l'équipe** : liste, activer / désactiver, compléter les fiches.
 4. **Journal d'audit** : connexions (dont brise-glace), modifications de connexions, changements de rôle, actions admin ; filtrable par date, utilisateur, type.
 
@@ -191,7 +201,7 @@ Synchronisation **toutes les 5 minutes** et sur demande (« Synchroniser mainten
 | Outil | Ce que le portail lit | Où c'est affiché |
 | --- | --- | --- |
 | DFIR-IRIS | Cases (id, titre, client, statut, dates) | Lien sur le case ; écran « Importer depuis IRIS » qui crée un case CERTPortal pré-rempli |
-| RTIR | Incidents des files choisies (id, sujet, statut, propriétaire) | Idem pour RTIR |
+| RTIR | Incidents de la file choisie (id, sujet, statut, propriétaire, classification) et **liste des classifications** | Import, lien sur le case ; type du case = classification RTIR |
 | Velociraptor | État du serveur (joignable, version), nombre de clients en ligne / total, dernière activité | Carte « Collecteur » de la barre latérale, bandeau d'alerte sur les cases quand le serveur est injoignable |
 
 Un outil injoignable n'empêche jamais d'utiliser le portail : l'erreur est affichée sur la connexion et dans la carte concernée.
@@ -213,11 +223,11 @@ Un outil injoignable n'empêche jamais d'utiliser le portail : l'erreur est affi
 - Facturation réelle (le champ reste un libellé).
 - Planning à la demi-journée ou multi-tâches par jour.
 
-## 12. Points à valider
+## 12. Décisions du 12/12/2026
 
-1. **Heures et planning** — Proposition : quand une tâche *Incident confirmée* est liée à un case, l'analyste voit une saisie de temps **pré-remplie à 7 h** pour ce jour, qu'il valide ou corrige. Les heures ne sont jamais créées sans validation. *Alternative : aucun lien entre planning et heures.*
-2. **Journée type** — 7 h par jour pour le pré-remplissage ? (ou 7 h 30 / 8 h)
-3. **Types d'incident** livrés par défaut : Ransomware, BEC, Exfiltration, Data leak, Unauthorized access, Malware, Phishing, Other — à compléter.
-4. **Recette des intégrations** — je ne peux pas joindre vos serveurs RTIR / IRIS / Velociraptor depuis mon environnement : je livre avec des tests simulés et une procédure de test ; vous validez sur vos instances (versions RTIR / IRIS / Velociraptor à me communiquer si possible).
-5. **Brise-glace sans second facteur** — retenu à votre demande. Compensations : mot de passe ≥ 20 caractères, blocage après 5 échecs, audit, bandeau. À confirmer.
-6. **Données existantes** — démarrage à vide (avec un jeu de démonstration optionnel en dev) ou import d'un fichier existant (planning Excel, liste de cases) ?
+1. Le planning n'est pas lié aux heures ni aux cases : *Incident* = analyste disponible pour des incidents.
+2. Les heures se saisissent par plage horaire dans « Mes heures », avec coefficients (§6.2).
+3. Les types d'incident viennent de RTIR (champ de classification).
+4. Versions cibles : **RTIR 5**, **DFIR-IRIS 2.4**, **Velociraptor 0.76**. Les intégrations sont livrées avec des tests sur réponses simulées ; la recette sur vos serveurs se fait chez vous (procédure dans `docs/exploitation.md`).
+5. Compte brise-glace sans second facteur : confirmé.
+6. Démarrage sur base vide (jeu de démonstration disponible uniquement en développement).

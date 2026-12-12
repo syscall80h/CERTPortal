@@ -1,6 +1,6 @@
 # v1 — Backend, authentication, people, planning, admin, integrations
 
-Spec: [docs/cahier-des-charges.md](../../docs/cahier-des-charges.md) (must be validated before Phase 1 starts).
+Spec: [docs/cahier-des-charges.md](../../docs/cahier-des-charges.md) — validated 12/12/2026.
 
 Repository layout after this plan:
 
@@ -63,8 +63,8 @@ Verified when: the front runs on the API with no mock left; permission matrix (�
 - Verification: `pytest api/tests/test_cases.py`
 - Blocked by: 2.1
 
-#### Step 2.3: Time entries and hour totals (Size: S)
-- Acceptance: per-analyst entries; case totals and overview KPIs computed server-side.
+#### Step 2.3: Time entries with weighting and hour totals (Size: M)
+- Acceptance: entries as start/end ranges (may cross midnight); weighted hours per spec §6.2 (x1.2 18–21h, x1.5 21–8h, x2 Sundays and French holidays, highest wins); pool consumption uses weighted hours; "My hours" screen.
 - Verification: `pytest api/tests/test_time_entries.py`
 - Blocked by: 2.2
 
@@ -83,7 +83,7 @@ Verified when: a lead can fill a range, an analyst only their own column with te
 
 #### Step 3.2: Planning grid (Size: L → split)
 - 3.2a Grid rendering: virtualised weekday rows for a year, frozen date column and header, week separators, today row, legend, year switch (Size: M)
-- 3.2b Editing: cell and range selection (mouse + keyboard), type picker, tentative/confirmed, note, case link, clear (Size: M)
+- 3.2b Editing: cell and range selection (mouse + keyboard), type picker, tentative/confirmed, note, clear (Size: M)
 - Verification: `npm test` (selection and colour logic), Playwright screenshots (full year scroll, range edit)
 - Blocked by: 3.1, 1.3
 
@@ -100,7 +100,7 @@ Verified when: connections are stored encrypted, never returned, testable; sync 
 - Blocked by: 1.1
 
 #### Step 4.2: DFIR-IRIS and RTIR read clients + import (Size: M)
-- Acceptance: test connection, list cases/tickets, periodic sync (5 min) + manual, "Import from IRIS/RTIR" creating a pre-filled case, link status shown on the case.
+- Acceptance: test connection, list cases/tickets, periodic sync (5 min) + manual, "Import from IRIS/RTIR" creating a pre-filled case, link status shown on the case; RTIR classification values cached as incident types.
 - Verification: `pytest api/tests/test_iris.py api/tests/test_rtir.py` (HTTP mocked with recorded payload shapes)
 - Blocked by: 4.1, 2.2
 
@@ -121,7 +121,10 @@ Verified when: connections are stored encrypted, never returned, testable; sync 
 | Source of truth for cases | CERTPortal, linked to IRIS/RTIR ids | User choice |
 | Break-glass | Local account, password only, CLI-managed, audited, lockout | User choice (no TOTP) |
 | Roles | Admin / Lead / Analyst / Read-only from LDAP groups | User choice |
-| Planning cell | One task per member per day; types configurable | User choice |
+| Planning cell | One task per member per day; types configurable; no case link | User choice |
+| Hours | Start/end ranges, weighted minute by minute, highest coefficient wins | User rules 12/12; stacking and Saturday assumed |
+| Incident types | Read from RTIR classification field | User choice |
+| Initial data | Empty database; demo seed in dev only | User choice |
 | IRIS / RTIR clients | Plain `httpx` against their REST APIs | `dfir-iris-client` last released 2024; thin HTTP client is easier to keep current |
 | LDAP library | `ldap3` | Pure Python, built-in mock for tests; last release 2021 but stable — revisit if it breaks on new Python |
 | Secrets at rest | Fernet with key from `CERTPORTAL_SECRET_KEY` | Simple, audited primitive; key kept out of the DB |
@@ -129,8 +132,8 @@ Verified when: connections are stored encrypted, never returned, testable; sync 
 | Dependency pins | Exact versions at least two weeks old | Supply-chain hygiene |
 
 ## Not yet specified
-- Spec §12 points 1–6 (hours from planning, standard day length, incident types, integration acceptance, break-glass confirmation, initial data).
-- Phase 4.2: exact RTIR custom fields to read — fog until the user shares their RTIR version / field setup.
+- Weighting edge cases decided without the user (stated in the spec): coefficients do not stack (highest wins); Saturday uses time-of-day coefficients only.
+- Phase 4: real payloads of the user's RTIR 5 / IRIS 2.4 / Velociraptor 0.76 — clients written against documented APIs, verified by the user on their servers.
 
 ## Always / Never
 - Always: role checks server-side; secrets write-only; audit every auth event and admin change; loading/empty/error states on every screen.
