@@ -362,7 +362,7 @@ cmd_update() {
     cmd_backup
   fi
   info "Rebuilding and restarting (migrations run when the API starts)"
-  compose build --pull
+  compose build --pull || die "The build failed: the portal keeps running the previous version."
   compose up -d --remove-orphans
   wait_healthy api && wait_healthy web
   docker image prune -f >/dev/null

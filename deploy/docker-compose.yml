@@ -94,6 +94,9 @@ services:
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     entrypoint: ["/bin/sh", "/opt/backup/backup.sh"]
     command: ["loop"]
+    # Only the client tools are used: keep the image's data directory off disk instead of an anonymous volume.
+    tmpfs:
+      - /var/lib/postgresql/data
     volumes:
       - ./backup:/opt/backup:ro
       - ./backups:/backups
