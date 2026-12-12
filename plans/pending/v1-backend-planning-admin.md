@@ -142,9 +142,9 @@ Verified when: connections are stored encrypted, never returned, testable; sync 
 ## Progress
 | Phase | Status |
 | --- | --- |
-| 0 Skeleton | not started |
-| 1 Authentication | not started |
-| 2 People & cases | not started |
-| 3 Planning | not started |
-| 4 Admin & integrations | not started |
-| 5 Hardening | not started |
+| 0 Skeleton | done |
+| 1 Authentication | done |
+| 2 People & cases | done |
+| 3 Planning | done |
+| 4 Admin & integrations | done (acceptance on the real RTIR, IRIS and Velociraptor servers still to run, see docs/exploitation.md §6) |
+| 5 Hardening | done |
