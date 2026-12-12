@@ -243,3 +243,91 @@ export interface Planning {
   members: { id: number; displayName: string; avatarColor: AvatarColor; planningOrder: number }[]
   tasks: PlanningTask[]
 }
+
+export type ConnectionKind = 'rtir' | 'iris' | 'velociraptor'
+
+export interface ConnectionSettings {
+  queue: string
+  classificationField: string
+  verifyTls: boolean
+  caCert: string
+}
+
+export interface Connection {
+  id: number
+  kind: ConnectionKind
+  name: string
+  /** For Velociraptor, the gRPC address read from the API client file. */
+  baseUrl: string | null
+  settings: ConnectionSettings
+  enabled: boolean
+  /** The credential itself is never sent back. */
+  hasSecret: boolean
+  lastTestAt: string | null
+  lastTestOk: boolean | null
+  lastTestMessage: string
+  lastSyncAt: string | null
+  lastSyncOk: boolean | null
+  lastSyncMessage: string
+}
+
+export interface ConnectionInput {
+  name: string
+  baseUrl: string | null
+  settings: ConnectionSettings
+  enabled: boolean
+  /** Empty keeps the saved credential. */
+  secret: string | null
+}
+
+export interface CollectorStatus {
+  id: number
+  name: string
+  /** null until the first synchronisation. */
+  reachable: boolean | null
+  version: string
+  clientsOnline: number | null
+  clientsTotal: number | null
+  lastSeenAt: string | null
+  checkedAt: string | null
+  error: string
+}
+
+export interface IntegrationStatus {
+  collectors: CollectorStatus[]
+  /** URL templates with an `{id}` placeholder. */
+  ticketLinks: Partial<Record<'rtir' | 'iris', string>>
+}
+
+export interface ExternalTicket {
+  id: number
+  connectionId: number
+  connectionName: string
+  kind: 'rtir' | 'iris'
+  externalId: string
+  title: string
+  status: string
+  owner: string
+  client: string
+  classification: string
+  openedAt: string | null
+  url: string
+  linkedCaseId: number | null
+}
+
+export interface AuditEvent {
+  id: number
+  at: string
+  actorLabel: string
+  event: string
+  detail: Record<string, unknown>
+  ip: string | null
+}
+
+/** Values for a new case imported from RTIR or DFIR-IRIS. */
+export interface CasePrefill {
+  clientName?: string
+  incidentType?: string
+  rtirTicketId?: string
+  irisCaseId?: string
+}

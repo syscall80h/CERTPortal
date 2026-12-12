@@ -1,11 +1,17 @@
 import { http } from './http'
 import type {
+  AuditEvent,
   CaseDetail,
   CaseInput,
   CasePatch,
   Client,
+  Connection,
+  ConnectionInput,
+  ConnectionKind,
   Contact,
+  ExternalTicket,
   Incident,
+  IntegrationStatus,
   Member,
   MemberInput,
   Overview,
@@ -86,4 +92,22 @@ export const planningApi = {
     http.put<PlanningTask[]>('/planning/cells', body),
   clear: (cells: PlanningCell[]) => http.post<void>('/planning/clear', { cells }),
   confirm: (cells: PlanningCell[], confirmed = true) => http.post<PlanningTask[]>('/planning/confirm', { cells, confirmed }),
+}
+
+export const integrationsApi = {
+  list: () => http.get<Connection[]>('/integrations/connections'),
+  create: (body: ConnectionInput & { kind: ConnectionKind }) => http.post<Connection>('/integrations/connections', body),
+  update: (id: number, body: ConnectionInput) => http.put<Connection>(`/integrations/connections/${id}`, body),
+  remove: (id: number) => http.delete(`/integrations/connections/${id}`),
+  test: (id: number) => http.post<Connection>(`/integrations/connections/${id}/test`),
+  sync: (id: number) => http.post<Connection>(`/integrations/connections/${id}/sync`),
+  status: () => http.get<IntegrationStatus>('/integrations/status'),
+  tickets: (kind?: 'rtir' | 'iris') => http.get<ExternalTicket[]>(`/integrations/tickets${query({ kind })}`),
+  incidentTypes: () => http.get<string[]>('/incident-types'),
+}
+
+export const auditApi = {
+  list: (params: { from?: string; to?: string; actor?: string; event?: string; limit?: number }) =>
+    http.get<AuditEvent[]>(`/audit${query(params)}`),
+  eventTypes: () => http.get<string[]>('/audit/event-types'),
 }

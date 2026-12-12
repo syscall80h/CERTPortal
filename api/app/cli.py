@@ -46,6 +46,31 @@ def _seed_demo(_: argparse.Namespace) -> int:
     return 0
 
 
+def _sync_worker(args: argparse.Namespace) -> int:
+    import logging
+    import time
+
+    from app.services.integrations.sync import Runtime, run_cycle
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    log = logging.getLogger("certportal.sync")
+    interval = get_settings().sync_interval_minutes * 60
+    runtime = Runtime()
+    while True:
+        started = time.monotonic()
+        try:
+            with get_sessionmaker()() as db:
+                done, purged = run_cycle(db, runtime)
+            log.info("synchronised %d connections, purged %d old audit events", done, purged)
+        except Exception:
+            # The database may be restarting: log and try again at the next cycle.
+            log.exception("synchronisation cycle failed")
+        if args.once:
+            return 0
+        time.sleep(max(0.0, interval - (time.monotonic() - started)))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="certportal")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -54,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     break_glass_commands.add_parser("set-password", help="Set or rotate the password").set_defaults(run=_set_break_glass_password)
     commands.add_parser("generate-key", help="Print a new key for CERTPORTAL_SECRET_KEY").set_defaults(run=_generate_key)
     commands.add_parser("seed-demo", help="Load demo data (development only)").set_defaults(run=_seed_demo)
+    worker = commands.add_parser("sync-worker", help="Read the configured tools every CERTPORTAL_SYNC_INTERVAL_MINUTES")
+    worker.add_argument("--once", action="store_true", help="Run one cycle and exit")
+    worker.set_defaults(run=_sync_worker)
     args = parser.parse_args(argv)
     return args.run(args)
 

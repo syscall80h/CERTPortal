@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   overviewApi: { get: vi.fn() },
   membersApi: { list: vi.fn() },
   clientsApi: { list: vi.fn() },
+  integrationsApi: { status: vi.fn(), incidentTypes: vi.fn() },
 }))
 vi.mock('@/services/api', () => api)
 
@@ -69,6 +70,26 @@ describe('portal store', () => {
     api.overviewApi.get.mockResolvedValue(OVERVIEW)
     api.membersApi.list.mockResolvedValue([])
     api.clientsApi.list.mockResolvedValue([])
+    api.integrationsApi.status.mockResolvedValue({
+      collectors: [
+        { id: 1, name: 'Velociraptor', reachable: true, version: '0.76.7', clientsOnline: 3, clientsTotal: 4, lastSeenAt: null, checkedAt: null, error: '' },
+        { id: 2, name: 'Lab', reachable: false, version: '', clientsOnline: null, clientsTotal: null, lastSeenAt: null, checkedAt: null, error: 'down' },
+        { id: 3, name: 'New', reachable: null, version: '', clientsOnline: null, clientsTotal: null, lastSeenAt: null, checkedAt: null, error: '' },
+      ],
+      ticketLinks: {},
+    })
+    api.integrationsApi.incidentTypes.mockResolvedValue(['Phishing', 'Ransomware'])
+  })
+
+  it('merges RTIR classifications with the types already in use', async () => {
+    api.casesApi.list.mockResolvedValue([incident(1, { incidentType: 'Data leak' }), incident(2)])
+    const store = await loadedStore()
+    expect(store.incidentTypes).toEqual(['Data leak', 'Phishing', 'Ransomware'])
+  })
+
+  it('lists only collectors the last synchronisation could not reach', async () => {
+    const store = await loadedStore()
+    expect(store.unreachableCollectors.map((collector) => collector.name)).toEqual(['Lab'])
   })
 
   it('loads cases, figures, members and clients', async () => {

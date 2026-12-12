@@ -22,6 +22,7 @@ import CaseFormDrawer from './CaseFormDrawer.vue'
 import CaseTeamDrawer from './CaseTeamDrawer.vue'
 import CaseContactsDrawer from './CaseContactsDrawer.vue'
 import CloseCaseDrawer from './CloseCaseDrawer.vue'
+import CollectorAlert from './CollectorAlert.vue'
 
 const props = defineProps<{ id: number }>()
 const store = usePortalStore()
@@ -79,6 +80,7 @@ async function afterHoursLogged(): Promise<void> {
     </EmptyState>
   </div>
   <div v-else class="case">
+    <CollectorAlert v-for="collector in store.unreachableCollectors" :key="collector.id" :collector="collector" />
     <CaseSummary :incident="detail" :can-edit="canEdit" @changed="applied" />
 
     <div class="case__columns">

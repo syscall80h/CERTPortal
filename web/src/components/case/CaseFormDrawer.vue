@@ -2,7 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { CircleAlert } from 'lucide-vue-next'
-import type { CaseDetail, CaseInput, Incident, Priority } from '@/types/portal'
+import type { CaseDetail, CaseInput, CasePrefill, Incident, Priority } from '@/types/portal'
 import { usePortalStore } from '@/stores/portal'
 import { useToast } from '@/composables/useToast'
 import { useSubmit } from '@/composables/useSubmit'
@@ -11,7 +11,7 @@ import SideDrawer from '@/components/ui/SideDrawer.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
 /** Opens a new case, or edits the metadata of `incident` when given. */
-const props = defineProps<{ open: boolean; incident?: Incident }>()
+const props = defineProps<{ open: boolean; incident?: Incident; prefill?: CasePrefill }>()
 const emit = defineEmits<{ close: []; saved: [detail: CaseDetail] }>()
 
 const store = usePortalStore()
@@ -57,9 +57,22 @@ watch(
       rtirTicketId: current?.rtirTicketId ?? '',
       irisCaseId: current?.irisCaseId ?? '',
     })
+    if (!current && props.prefill) applyPrefill(props.prefill)
   },
   { immediate: true },
 )
+
+function applyPrefill(prefill: CasePrefill): void {
+  const name = prefill.clientName?.trim()
+  if (name) {
+    const known = clients.value.find((client) => client.name.toLowerCase() === name.toLowerCase())
+    form.clientId = known?.id ?? NEW_CLIENT
+    form.newClientName = known ? '' : name
+  }
+  form.incidentType = prefill.incidentType ?? ''
+  form.rtirTicketId = prefill.rtirTicketId ?? ''
+  form.irisCaseId = prefill.irisCaseId ?? ''
+}
 
 function payload(clientId: number): CaseInput {
   return {

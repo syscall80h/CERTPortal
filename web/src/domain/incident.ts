@@ -69,8 +69,25 @@ export function initials(name: string): string {
 }
 
 /** Tools the case is linked to. */
-export function sourcesOf(incident: Pick<Incident, 'rtirTicketId' | 'irisCaseId'>): string[] {
-  return [incident.rtirTicketId ? 'RTIR' : null, incident.irisCaseId ? 'DFIR-IRIS' : null].filter(
-    (source): source is string => source !== null,
-  )
+export interface SourceLink {
+  label: string
+  /** "RTIR #101"; the external id is shown so the link can be checked. */
+  text: string
+  /** Absent when no enabled connection gives a URL for this tool. */
+  url?: string
+}
+
+/** The RTIR ticket and DFIR-IRIS case linked to an incident, with URLs from the connection templates. */
+export function sourcesOf(
+  incident: Pick<Incident, 'rtirTicketId' | 'irisCaseId'>,
+  links: Partial<Record<'rtir' | 'iris', string>> = {},
+): SourceLink[] {
+  const sources: SourceLink[] = []
+  const add = (label: string, id: string | null, template: string | undefined) => {
+    if (!id) return
+    sources.push({ label, text: `${label} #${id}`, url: template?.replace('{id}', encodeURIComponent(id)) })
+  }
+  add('RTIR', incident.rtirTicketId, links.rtir)
+  add('DFIR-IRIS', incident.irisCaseId, links.iris)
+  return sources
 }

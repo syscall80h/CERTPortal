@@ -1,7 +1,18 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { CaseDetail, CaseInput, CasePatch, Client, Incident, IncidentStatus, Member, Overview, TeamInput } from '@/types/portal'
-import { casesApi, clientsApi, membersApi, overviewApi } from '@/services/api'
+import type {
+  CaseDetail,
+  CaseInput,
+  CasePatch,
+  Client,
+  Incident,
+  IncidentStatus,
+  IntegrationStatus,
+  Member,
+  Overview,
+  TeamInput,
+} from '@/types/portal'
+import { casesApi, clientsApi, integrationsApi, membersApi, overviewApi } from '@/services/api'
 import { errorMessage } from '@/services/http'
 import { INCIDENT_STATUSES, isActive, matchesQuery, nextStepIndex, type StatusFilter } from '@/domain/incident'
 
@@ -20,6 +31,9 @@ export const usePortalStore = defineStore('portal', () => {
   const overview = ref<Overview | null>(null)
   const members = ref<Member[]>([])
   const clients = ref<Client[]>([])
+  const integrations = ref<IntegrationStatus>({ collectors: [], ticketLinks: {} })
+  /** Classifications read from RTIR. */
+  const knownIncidentTypes = ref<string[]>([])
 
   const statusFilter = ref<StatusFilter>('all')
   const query = ref('')
@@ -28,12 +42,16 @@ export const usePortalStore = defineStore('portal', () => {
     loadState.value = 'loading'
     loadError.value = null
     try {
-      const [cases, figures, team, clientList] = await Promise.all([
+      const [cases, figures, team, clientList, status, types] = await Promise.all([
         casesApi.list(),
         overviewApi.get(),
         membersApi.list(),
         clientsApi.list(),
+        integrationsApi.status(),
+        integrationsApi.incidentTypes(),
       ])
+      integrations.value = status
+      knownIncidentTypes.value = types
       incidents.value = cases
       overview.value = figures
       members.value = team
@@ -47,6 +65,10 @@ export const usePortalStore = defineStore('portal', () => {
 
   async function refreshOverview(): Promise<void> {
     overview.value = await overviewApi.get()
+  }
+
+  async function refreshIntegrations(): Promise<void> {
+    integrations.value = await integrationsApi.status()
   }
 
   async function refreshMembers(): Promise<void> {
@@ -85,7 +107,14 @@ export const usePortalStore = defineStore('portal', () => {
     budget: activeIncidents.value.reduce((sum, incident) => sum + incident.hoursBudget, 0),
   }))
 
-  const incidentTypes = computed(() => [...new Set(incidents.value.map((incident) => incident.incidentType))].sort())
+  const incidentTypes = computed(() =>
+    [...new Set([...knownIncidentTypes.value, ...incidents.value.map((incident) => incident.incidentType)])].sort(),
+  )
+
+  /** Velociraptor servers that the last synchronisation could not reach. */
+  const unreachableCollectors = computed(() =>
+    integrations.value.collectors.filter((collector) => collector.reachable === false),
+  )
 
   function findIncident(id: number): Incident | undefined {
     return incidents.value.find((incident) => incident.id === id)
@@ -134,6 +163,8 @@ export const usePortalStore = defineStore('portal', () => {
     overview.value = null
     members.value = []
     clients.value = []
+    integrations.value = { collectors: [], ticketLinks: {} }
+    knownIncidentTypes.value = []
     loadState.value = 'idle'
     loadError.value = null
     resetFilters()
@@ -151,6 +182,7 @@ export const usePortalStore = defineStore('portal', () => {
     overview,
     members,
     clients,
+    integrations,
     statusFilter,
     query,
     activeIncidents,
@@ -159,7 +191,9 @@ export const usePortalStore = defineStore('portal', () => {
     statusCounts,
     hoursTotals,
     incidentTypes,
+    unreachableCollectors,
     load,
+    refreshIntegrations,
     refreshOverview,
     refreshMembers,
     refreshClients,

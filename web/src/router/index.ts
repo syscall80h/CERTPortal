@@ -38,6 +38,12 @@ export const router = createRouter({
       meta: { title: 'Incidents', crumb: 'CERTPortal / Incidents', section: 'incidents' },
     },
     {
+      path: '/incidents/import',
+      name: 'import',
+      component: () => import('@/views/ImportView.vue'),
+      meta: { title: 'Import from RTIR / DFIR-IRIS', crumb: 'CERTPortal / Incidents', section: 'incidents', minRole: 'analyst' },
+    },
+    {
       path: '/incidents/:id(\\d+)',
       name: 'incident',
       component: () => import('@/views/IncidentDetailView.vue'),
@@ -67,6 +73,12 @@ export const router = createRouter({
       name: 'clients',
       component: () => import('@/views/ClientsView.vue'),
       meta: { title: 'Clients & contacts', crumb: 'CERTPortal / Organization', section: 'clients' },
+    },
+    {
+      path: '/admin',
+      name: 'admin',
+      component: () => import('@/views/AdminView.vue'),
+      meta: { title: 'Admin', crumb: 'CERTPortal / Organization', section: 'admin', minRole: 'admin' },
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

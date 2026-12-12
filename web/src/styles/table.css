@@ -47,5 +47,7 @@
 }
 
 .table-scroll {
+  /* Positioned so that absolutely positioned descendants (visually hidden labels) stay inside the scroller. */
+  position: relative;
   overflow-x: auto;
 }

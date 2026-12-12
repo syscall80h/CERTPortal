@@ -1,13 +1,14 @@
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import Field
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.models import PlanningTask, TaskType, User
 from app.schemas import ApiModel
-from app.security.deps import AdminUser, AnalystUser, CurrentUser, DbSession, LeadUser, has_role
+from app.security.deps import AdminUser, AnalystUser, CurrentUser, DbSession, LeadUser, client_ip, has_role
+from app.services import audit
 from app.services.holidays import french_holidays
 from app.services.palette import PALETTE
 
@@ -96,10 +97,11 @@ def list_task_types(_: CurrentUser, db: DbSession) -> list[TaskTypeOut]:
 
 
 @router.post("/task-types", status_code=status.HTTP_201_CREATED)
-def create_task_type(body: TaskTypeIn, _: AdminUser, db: DbSession) -> TaskTypeOut:
+def create_task_type(body: TaskTypeIn, request: Request, actor: AdminUser, db: DbSession) -> TaskTypeOut:
     _check_colors(body)
     task_type = TaskType(**body.model_dump())
     db.add(task_type)
+    audit.record(db, "task_type.created", actor, client_ip(request), name=body.name)
     try:
         db.commit()
     except IntegrityError:
@@ -109,11 +111,12 @@ def create_task_type(body: TaskTypeIn, _: AdminUser, db: DbSession) -> TaskTypeO
 
 
 @router.put("/task-types/{type_id}")
-def update_task_type(type_id: int, body: TaskTypeIn, _: AdminUser, db: DbSession) -> TaskTypeOut:
+def update_task_type(type_id: int, body: TaskTypeIn, request: Request, actor: AdminUser, db: DbSession) -> TaskTypeOut:
     _check_colors(body)
     task_type = db.get(TaskType, type_id)
     if task_type is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Task type not found")
+    audit.record(db, "task_type.updated", actor, client_ip(request), name=body.name)
     for field, value in body.model_dump().items():
         setattr(task_type, field, value)
     try:

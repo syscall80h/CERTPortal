@@ -5,6 +5,7 @@ import { PROCESS_STEPS, nextStepLabel, sourcesOf } from '@/domain/incident'
 import { formatDate, formatRelative } from '@/domain/format'
 import { useNow } from '@/composables/useNow'
 import { useIncidentCommands } from '@/composables/useIncidentCommands'
+import { usePortalStore } from '@/stores/portal'
 import PriorityTag from '@/components/ui/PriorityTag.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -14,6 +15,7 @@ const props = defineProps<{ incident: Incident; canEdit: boolean }>()
 const emit = defineEmits<{ changed: [detail: CaseDetail | undefined] }>()
 
 const now = useNow()
+const store = usePortalStore()
 const commands = useIncidentCommands()
 
 async function setStatus(status: IncidentStatus): Promise<void> {
@@ -31,7 +33,12 @@ async function advance(): Promise<void> {
       <div class="summary__tags">
         <span class="summary__id mono">{{ incident.reference }}</span>
         <PriorityTag :priority="incident.priority" />
-        <span v-for="source in sourcesOf(incident)" :key="source" class="source">{{ source }}</span>
+        <template v-for="source in sourcesOf(incident, store.integrations.ticketLinks)" :key="source.label">
+          <a v-if="source.url" :href="source.url" class="source mono" target="_blank" rel="noopener noreferrer">
+            {{ source.text }}
+          </a>
+          <span v-else class="source mono">{{ source.text }}</span>
+        </template>
       </div>
       <h2 class="summary__title">{{ incident.codename }}</h2>
       <p class="summary__meta">
@@ -93,6 +100,12 @@ async function advance(): Promise<void> {
   font-size: 11px;
   font-weight: 600;
   color: var(--c-ink-muted);
+}
+
+a.source:hover {
+  border-color: var(--c-blue-300);
+  color: var(--c-blue);
+  text-decoration: none;
 }
 
 .summary__title {

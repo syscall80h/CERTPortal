@@ -52,6 +52,7 @@ function barColor(ratio: number, isLatest: boolean): string {
 
 .bar {
   flex: 1;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -69,5 +70,17 @@ function barColor(ratio: number, isLatest: boolean): string {
 .bar__label {
   font-size: 10px;
   color: var(--c-ink-subtle);
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .bars {
+    gap: 3px;
+  }
+
+  .bar__label {
+    font-size: 9px;
+    letter-spacing: -0.03em;
+  }
 }
 </style>

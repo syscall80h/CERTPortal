@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Building2, CalendarDays, Clock, LayoutDashboard, LogOut, ShieldAlert, Users } from 'lucide-vue-next'
+import { Building2, CalendarDays, Clock, LayoutDashboard, LogOut, Settings, ShieldAlert, Users } from 'lucide-vue-next'
+import type { CollectorStatus } from '@/types/portal'
+import { formatRelative } from '@/domain/format'
+import { useNow } from '@/composables/useNow'
 import type { Section } from '@/router'
 import { usePortalStore } from '@/stores/portal'
 import { ROLE_LABELS, useSessionStore } from '@/stores/session'
@@ -20,7 +23,7 @@ const route = useRoute()
 const router = useRouter()
 const store = usePortalStore()
 const session = useSessionStore()
-const { activeIncidents, loadState } = storeToRefs(store)
+const { activeIncidents, integrations, loadState } = storeToRefs(store)
 const { user } = storeToRefs(session)
 
 const operations = computed<NavItem[]>(() => [
@@ -39,7 +42,27 @@ const organization = computed<NavItem[]>(() => [
   { to: '/planning', label: 'Planning', icon: CalendarDays, section: 'planning' },
   { to: '/team', label: 'Team', icon: Users, section: 'team' },
   { to: '/clients', label: 'Clients & contacts', icon: Building2, section: 'clients' },
+  ...(session.can('admin') ? [{ to: '/admin', label: 'Admin', icon: Settings, section: 'admin' as const }] : []),
 ])
+
+const now = useNow()
+// The worker refreshes the status every few minutes; follow it while the page stays open.
+let refresh: ReturnType<typeof setInterval> | undefined
+onMounted(() => (refresh = setInterval(() => void store.refreshIntegrations().catch(() => undefined), 60_000)))
+onBeforeUnmount(() => clearInterval(refresh))
+
+function collectorState(collector: CollectorStatus): 'online' | 'offline' | 'unknown' {
+  if (collector.reachable === null) return 'unknown'
+  return collector.reachable ? 'online' : 'offline'
+}
+
+function collectorLine(collector: CollectorStatus): string {
+  if (collector.reachable === null) return 'not synchronised yet'
+  if (!collector.reachable) {
+    return collector.checkedAt ? `unreachable · ${formatRelative(collector.checkedAt, now.value)}` : 'unreachable'
+  }
+  return `${collector.clientsOnline ?? 0}/${collector.clientsTotal ?? 0} clients online`
+}
 
 function isCurrent(item: NavItem): boolean {
   return route.meta.section === item.section
@@ -93,6 +116,23 @@ async function signOut(): Promise<void> {
     </nav>
 
     <div class="sidebar__footer">
+      <div
+        v-for="collector in integrations.collectors"
+        :key="collector.id"
+        class="collector"
+        :title="collector.error || (collector.version ? `Velociraptor ${collector.version}` : collector.name)"
+      >
+        <p class="collector__name">
+          <span
+            class="collector__dot"
+            :class="`collector__dot--${collectorState(collector)}`"
+            aria-hidden="true"
+          />
+          <span class="collector__label">{{ collector.name }}</span>
+          <span class="visually-hidden">{{ collectorState(collector) }}</span>
+        </p>
+        <p class="collector__seen mono">{{ collectorLine(collector) }}</p>
+      </div>
       <div v-if="user" class="user">
         <PersonAvatar :name="user.displayName" :size="30" :accent="user.isBreakGlass ? 'red' : 'blue'" />
         <div class="user__text">
@@ -266,6 +306,10 @@ async function signOut(): Promise<void> {
   flex: 0 0 7px;
   border-radius: 50%;
   background: oklch(0.72 0.15 150);
+}
+
+.collector__dot--unknown {
+  background: var(--c-side-label);
 }
 
 .collector__dot--offline {
