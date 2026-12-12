@@ -30,6 +30,10 @@ from app.security.sessions import create_session  # noqa: E402
 
 @pytest.fixture(scope="session", autouse=True)
 def schema() -> None:
+    # The fixture drops the whole schema: refuse anything but a dedicated test database.
+    database = get_engine().url.database or ""
+    if not database.endswith("_test"):
+        pytest.exit(f"Refusing to run the tests on database {database!r}: its name must end with _test.", returncode=2)
     engine = get_engine()
     with engine.begin() as connection:
         connection.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))

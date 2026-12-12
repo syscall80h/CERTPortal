@@ -1,0 +1,67 @@
+# CERTPortal development stack: `./certportal dev up`. The source is bind-mounted; the API and the front reload on save.
+#   http://localhost:5173  front (Vite), proxies /api to the API
+#   http://localhost:8000  API (docs at /api/docs)
+#   localhost:5432         PostgreSQL (certportal / certportal), databases certportal_dev and certportal_test
+name: certportal-dev
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: certportal_dev
+      POSTGRES_USER: certportal
+      POSTGRES_PASSWORD: certportal
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5432}:5432"
+    volumes:
+      - dev-db-data:/var/lib/postgresql/data
+      - ./dev/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U certportal -d certportal_dev"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../api
+      target: dev
+    image: certportal-api:dev
+    env_file: .env.dev
+    environment:
+      CERTPORTAL_ENV: development
+      CERTPORTAL_COOKIE_SECURE: "false"
+      CERTPORTAL_DATABASE_URL: postgresql+psycopg://certportal:certportal@db:5432/certportal_dev
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    ports:
+      - "127.0.0.1:${DEV_API_PORT:-8000}:8000"
+    volumes:
+      - ../api:/srv
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    image: node:24-alpine
+    working_dir: /app
+    environment:
+      VITE_API_PROXY: http://api:8000
+    # Reinstall the dependencies only when package-lock.json changed.
+    command:
+      - sh
+      - -c
+      - |
+        hash=$$(sha256sum package-lock.json | cut -d' ' -f1)
+        if [ "$$(cat node_modules/.lock-hash 2>/dev/null)" != "$$hash" ]; then npm ci && echo "$$hash" > node_modules/.lock-hash; fi
+        exec npx vite --host 0.0.0.0 --port 5173 --strictPort
+    ports:
+      - "127.0.0.1:${DEV_WEB_PORT:-5173}:5173"
+    volumes:
+      - ../web:/app
+      # The container keeps its own node_modules, separate from any on the host.
+      - dev-node-modules:/app/node_modules
+    depends_on:
+      - api
+
+volumes:
+  dev-db-data:
+  dev-node-modules:

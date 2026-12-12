@@ -7,41 +7,37 @@ team planning, clients and contacts, and read-only links to RTIR, DFIR-IRIS and 
 | --- | --- |
 | `web/` | Vue 3, Vite, TypeScript, Pinia, vue-router. Thales web palette, IBM Plex Sans / Mono (self-hosted) |
 | `api/` | FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16. LDAP sign-in plus a break-glass account |
-| `deploy/` | Docker Compose: `db`, `api`, `worker` (tool synchronisation), `web` (nginx) |
+| `deploy/` | Docker Compose: `db`, `api`, `worker` (tool synchronisation), `web` (nginx, HTTPS), `backup` (daily dumps) |
+| `certportal` | Installation and administration script: `./certportal help` |
 
 Documents (French):
 
 - [Cahier des charges](docs/cahier-des-charges.md): the validated specification.
-- [Guide d'exploitation](docs/exploitation.md): installation, configuration, backups, break-glass procedure and
-  acceptance of the tool connections.
+- [Guide d'exploitation](docs/exploitation.md): installation, commands, certificates, backups, updates, break-glass
+  procedure and acceptance of the tool connections.
 
-## Run in development
+## Install on a server
 
-Needs PostgreSQL with a `certportal` role, a `certportal_dev` database and a `certportal_test` database for the tests.
+Needs Docker Engine with the Compose plugin and git.
 
 ```bash
-cd api
-python -m venv .venv && .venv/bin/pip install -r requirements.lock -e '.[dev]'
-export CERTPORTAL_ENV=development CERTPORTAL_COOKIE_SECURE=false \
-  CERTPORTAL_DATABASE_URL=postgresql+psycopg://certportal:certportal@localhost:5432/certportal_dev \
-  CERTPORTAL_SECRET_KEY=$(.venv/bin/python -m app.cli generate-key)
-.venv/bin/alembic upgrade head
-.venv/bin/python -m app.cli seed-demo                    # optional sample data, empty database only
-.venv/bin/python -m app.cli break-glass set-password     # sign in without a directory
-.venv/bin/uvicorn app.main:app --port 8000
+./certportal setup     # generates deploy/.env and a self-signed certificate, builds, starts
+./certportal status
+./certportal help      # every administration command
 ```
 
-```bash
-cd web
-npm ci
-npm run dev        # http://localhost:5173, proxies /api to port 8000
-```
+Then configure the directory in `deploy/.env`, install the organisation's certificate
+(`./certportal cert install <crt> <key>`) and follow the operations guide.
 
-## Tests
+## Develop
+
+Everything runs in Docker with the source mounted; the API and the front reload on save.
 
 ```bash
-cd api && .venv/bin/pytest
-cd web && npm test && npm run build
+./certportal dev up            # front http://localhost:5173, API http://localhost:8000/api/docs
+./certportal dev break-glass   # password to sign in
+./certportal dev seed          # demo data
+./certportal dev test          # pytest, vitest, type check and build
 ```
 
 Tool clients are tested against recorded-shape responses (RT REST2, IRIS 2.4, Velociraptor VQL rows); run the

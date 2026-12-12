@@ -8,3 +8,11 @@ __pycache__/
 .venv/
 *.egg-info/
 .pytest_cache/
+# Docker deployment: secrets, certificates and backups stay on the server.
+deploy/.env.dev
+deploy/tls/*
+deploy/trust/*
+deploy/backups/*
+!deploy/tls/.gitkeep
+!deploy/trust/.gitkeep
+!deploy/backups/.gitkeep

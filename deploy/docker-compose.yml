@@ -1,6 +1,19 @@
-# CERTPortal: PostgreSQL, API (with the integration sync worker) and the web front.
-# Terminate TLS in front of the `web` service (reverse proxy or load balancer): session cookies are Secure.
+# CERTPortal production stack. Drive it with ./certportal at the repository root (./certportal help).
+#   db      PostgreSQL 16, data in the `db-data` volume
+#   api     FastAPI; applies the migrations at start-up
+#   worker  reads RTIR, DFIR-IRIS and Velociraptor every CERTPORTAL_SYNC_INTERVAL_MINUTES
+#   web     nginx: HTTPS on CERTPORTAL_HTTPS_PORT (certificate in deploy/tls), HTTP redirects to it
+#   backup  daily pg_dump into deploy/backups
 name: certportal
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-api-environment: &api-environment
+  CERTPORTAL_DATABASE_URL: postgresql+psycopg://certportal:${POSTGRES_PASSWORD}@db:5432/certportal
 
 services:
   db:
@@ -9,42 +22,85 @@ services:
     environment:
       POSTGRES_DB: certportal
       POSTGRES_USER: certportal
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./certportal setup first}
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U certportal -d certportal"]
       interval: 10s
       retries: 5
+    logging: *logging
 
   api:
-    build: ../api
+    build:
+      context: ../api
+      target: prod
+    image: certportal-api:latest
     restart: unless-stopped
     env_file: .env
-    environment:
-      CERTPORTAL_DATABASE_URL: postgresql+psycopg://certportal:${POSTGRES_PASSWORD}@db:5432/certportal
+    environment: *api-environment
+    volumes:
+      # CA certificates the API must trust, e.g. the LDAP server's (CERTPORTAL_LDAP_CA_FILE=/etc/certportal/trust/ldap-ca.pem).
+      - ./trust:/etc/certportal/trust:ro
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *logging
 
   worker:
-    build: ../api
+    build:
+      context: ../api
+      target: prod
+    image: certportal-api:latest
     restart: unless-stopped
     env_file: .env
-    environment:
-      CERTPORTAL_DATABASE_URL: postgresql+psycopg://certportal:${POSTGRES_PASSWORD}@db:5432/certportal
+    environment: *api-environment
     command: ["certportal", "sync-worker"]
     depends_on:
+      # Healthy means the migrations have run.
       api:
-        condition: service_started
+        condition: service_healthy
+    logging: *logging
 
   web:
     build: ../web
+    image: certportal-web:latest
     restart: unless-stopped
+    environment:
+      CERTPORTAL_HTTPS_PORT: ${CERTPORTAL_HTTPS_PORT:-443}
     ports:
-      - "${CERTPORTAL_HTTP_PORT:-8080}:8080"
+      - "${CERTPORTAL_HTTP_PORT:-80}:8080"
+      - "${CERTPORTAL_HTTPS_PORT:-443}:8443"
+    volumes:
+      - ./tls:/etc/nginx/tls:ro
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    logging: *logging
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${CERTPORTAL_TIMEZONE:-Europe/Paris}
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    entrypoint: ["/bin/sh", "/opt/backup/backup.sh"]
+    command: ["loop"]
+    volumes:
+      - ./backup:/opt/backup:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
 
 volumes:
   db-data:

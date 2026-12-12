@@ -1,0 +1,524 @@
+#!/usr/bin/env bash
+# CERTPortal installation and administration. Run `./certportal help`.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEPLOY="$ROOT/deploy"
+ENV_FILE="$DEPLOY/.env"
+DEV_ENV_FILE="$DEPLOY/.env.dev"
+TLS_DIR="$DEPLOY/tls"
+BACKUP_DIR="$DEPLOY/backups"
+
+# ---- Output -----------------------------------------------------------------------------------
+
+if [ -t 1 ]; then BOLD=$'\e[1m'; RED=$'\e[31m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'; RESET=$'\e[0m'
+else BOLD=""; RED=""; GREEN=""; YELLOW=""; RESET=""; fi
+
+info() { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$*"; }
+ok() { printf '%s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+warn() { printf '%s!%s %s\n' "$YELLOW" "$RESET" "$*" >&2; }
+die() { printf '%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+${BOLD}CERTPortal administration${RESET}
+
+Usage: ./certportal <command> [arguments]
+
+${BOLD}Installation${RESET}
+  setup                     First install, safe to run again: deploy/.env with generated secrets,
+                            TLS certificate, build, start, break-glass password
+  check                     Check Docker, the configuration and the certificate
+
+${BOLD}Running${RESET}
+  start                     Build if needed and start every service
+  stop                      Stop every service (data is kept)
+  restart [service]         Restart everything, or one of: db api worker web backup
+  status                    Services, health, certificate expiry, last backup
+  logs [service] [-f]       Last 200 log lines (-f to follow)
+  update                    git pull, back up, rebuild and restart
+  sync                      Read RTIR, DFIR-IRIS and Velociraptor now
+
+${BOLD}Data${RESET}
+  backup                    Dump the database now into deploy/backups
+  backups                   List the backups
+  restore <file>            Replace the database with a backup (asks for confirmation)
+
+${BOLD}Security${RESET}
+  break-glass               Set or rotate the break-glass password
+  cert self-signed [host]   Make a self-signed certificate (default host: CERTPORTAL_HOSTNAME)
+  cert install <crt> <key>  Install the organisation's certificate and key
+  cert show                 Show the installed certificate
+  generate-key              Print a new value for CERTPORTAL_SECRET_KEY (see docs before rotating)
+
+${BOLD}Troubleshooting${RESET}
+  psql                      PostgreSQL shell on the portal database
+  shell [service]           Shell in a running container (default: api)
+  purge                     Remove containers AND all data, after typed confirmation
+
+${BOLD}Development${RESET} (source mounted, auto reload; front http://localhost:5173)
+  dev up | down | restart | logs [service] | status
+  dev test                  API tests (pytest) and front tests, type check and build
+  dev seed                  Load demo data into an empty development database
+  dev break-glass           Set the development break-glass password
+  dev psql                  PostgreSQL shell on the development database
+  dev reset                 Delete the development database and dependencies
+
+Documentation: docs/exploitation.md
+EOF
+}
+
+# ---- Helpers ----------------------------------------------------------------------------------
+
+require_docker() {
+  command -v docker >/dev/null || die "Docker is not installed (https://docs.docker.com/engine/install/)."
+  docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is missing (docker compose)."
+  docker info >/dev/null 2>&1 || die "Cannot reach the Docker daemon. Is it running, and may this user use it (docker group or sudo)?"
+}
+
+compose() { docker compose -f "$DEPLOY/docker-compose.yml" --env-file "$ENV_FILE" "$@"; }
+dev_compose() { docker compose -f "$DEPLOY/docker-compose.dev.yml" "$@"; }
+
+require_env() { [ -f "$ENV_FILE" ] || die "deploy/.env is missing: run ./certportal setup first."; }
+
+env_get() { # env_get KEY [file]: value of KEY, empty when absent.
+  local file="${2:-$ENV_FILE}"
+  [ -f "$file" ] || return 0
+  sed -n "s/^$1=//p" "$file" | tail -n 1
+}
+
+env_set() { # env_set KEY VALUE [file]: replace or append KEY=VALUE without interpreting the value.
+  local file="${3:-$ENV_FILE}" tmp
+  tmp="$(mktemp "$file.XXXXXX")"
+  KEY="$1" VALUE="$2" awk 'BEGIN { k = ENVIRON["KEY"]; v = ENVIRON["VALUE"] }
+    index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next } { print }
+    END { if (!done) print k "=" v }' "$file" > "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
+}
+
+random_password() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32; }
+
+# A Fernet key is 32 random bytes in URL-safe base64.
+fernet_key() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n'; }
+
+confirm() { # confirm "question": true when the user types yes.
+  local answer
+  read -r -p "$1 Type 'yes' to continue: " answer
+  [ "$answer" = "yes" ]
+}
+
+container_health() { # container_health SERVICE: healthy, unhealthy, starting, running, or missing.
+  local id
+  id="$(compose ps -q "$1" 2>/dev/null || true)"
+  [ -n "$id" ] || { echo missing; return; }
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id"
+}
+
+wait_healthy() { # wait_healthy SERVICE [seconds]
+  local service="$1" limit="${2:-180}" waited=0 state
+  while :; do
+    state="$(container_health "$service")"
+    [ "$state" = "healthy" ] && return 0
+    [ "$waited" -ge "$limit" ] && break
+    sleep 3; waited=$((waited + 3))
+  done
+  warn "$service is '$state' after ${limit}s. Last log lines:"
+  compose logs --tail 30 "$service" >&2 || true
+  return 1
+}
+
+https_url() {
+  local host port
+  host="$(env_get CERTPORTAL_HOSTNAME)"; port="$(env_get CERTPORTAL_HTTPS_PORT)"
+  host="${host:-localhost}"; port="${port:-443}"
+  if [ "$port" = "443" ]; then echo "https://$host"; else echo "https://$host:$port"; fi
+}
+
+# ---- Certificates -----------------------------------------------------------------------------
+
+make_self_signed() { # make_self_signed HOST
+  local host="$1"
+  mkdir -p "$TLS_DIR"
+  if command -v openssl >/dev/null; then
+    openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 825 \
+      -keyout "$TLS_DIR/tls.key" -out "$TLS_DIR/tls.crt" -subj "/CN=$host" \
+      -addext "subjectAltName=DNS:$host,DNS:localhost,IP:127.0.0.1" >/dev/null 2>&1
+  else
+    # No openssl on the host: use the Python cryptography library of the API image.
+    compose build api >/dev/null
+    docker run --rm --user 0 -e CERT_HOST="$host" -v "$TLS_DIR:/tls" --entrypoint python certportal-api:latest - <<'PY'
+import datetime, ipaddress, os
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+host = os.environ["CERT_HOST"]
+key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+now = datetime.datetime.now(datetime.timezone.utc)
+names = [x509.DNSName(host), x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+cert = (
+    x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+    .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=825))
+    .add_extension(x509.SubjectAlternativeName(names), critical=False).sign(key, hashes.SHA256())
+)
+with open("/tls/tls.key", "wb") as handle:
+    handle.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+with open("/tls/tls.crt", "wb") as handle:
+    handle.write(cert.public_bytes(serialization.Encoding.PEM))
+PY
+  fi
+  chmod 600 "$TLS_DIR/tls.key"
+  chmod 644 "$TLS_DIR/tls.crt"
+  ok "Self-signed certificate for $host in deploy/tls (valid 825 days). Browsers will warn until it is replaced."
+}
+
+cert_summary() {
+  [ -f "$TLS_DIR/tls.crt" ] || { echo "none"; return; }
+  if command -v openssl >/dev/null; then
+    openssl x509 -in "$TLS_DIR/tls.crt" -noout -subject -issuer -enddate | sed 's/^/  /'
+  else
+    echo "  installed (install openssl on the host to see its details)"
+  fi
+}
+
+cmd_cert() {
+  local action="${1:-show}"
+  case "$action" in
+    self-signed)
+      require_env
+      local host="${2:-$(env_get CERTPORTAL_HOSTNAME)}"
+      [ -n "$host" ] || die "Give a host name: ./certportal cert self-signed portal.example.org"
+      make_self_signed "$host"
+      reload_web
+      ;;
+    install)
+      [ $# -eq 3 ] || die "Usage: ./certportal cert install <certificate.pem> <private-key.pem>"
+      [ -f "$2" ] && [ -f "$3" ] || die "Certificate or key file not found."
+      if command -v openssl >/dev/null; then
+        [ "$(openssl x509 -in "$2" -noout -pubkey 2>/dev/null | openssl sha256)" = \
+          "$(openssl pkey -in "$3" -pubout 2>/dev/null | openssl sha256)" ] || die "The key does not match the certificate."
+      fi
+      mkdir -p "$TLS_DIR"
+      # Full chain expected: server certificate first, then the intermediates.
+      install -m 644 "$2" "$TLS_DIR/tls.crt"
+      install -m 600 "$3" "$TLS_DIR/tls.key"
+      ok "Certificate installed in deploy/tls."
+      reload_web
+      ;;
+    show) echo "Certificate:"; cert_summary ;;
+    *) die "Unknown cert action '$action' (self-signed, install, show)." ;;
+  esac
+}
+
+reload_web() {
+  if [ -f "$ENV_FILE" ] && [ "$(container_health web)" != "missing" ]; then
+    compose exec web nginx -s reload >/dev/null 2>&1 && ok "nginx reloaded with the new certificate."
+  fi
+}
+
+# ---- Installation -----------------------------------------------------------------------------
+
+cmd_setup() {
+  require_docker
+  info "Configuration"
+  if [ ! -f "$ENV_FILE" ]; then
+    install -m 600 "$DEPLOY/.env.example" "$ENV_FILE"
+    ok "Created deploy/.env from deploy/.env.example."
+  fi
+  chmod 600 "$ENV_FILE"
+  # Generated once: a new database password would no longer match the existing database.
+  if [ -z "$(env_get POSTGRES_PASSWORD)" ]; then env_set POSTGRES_PASSWORD "$(random_password)"; ok "Generated the database password."; fi
+  if [ -z "$(env_get CERTPORTAL_SECRET_KEY)" ]; then
+    env_set CERTPORTAL_SECRET_KEY "$(fernet_key)"
+    ok "Generated CERTPORTAL_SECRET_KEY. Copy it to the team vault now (./certportal status does not show it)."
+  fi
+
+  local host
+  host="$(env_get CERTPORTAL_HOSTNAME)"
+  if [ -t 0 ]; then
+    read -r -p "Host name users will type [${host:-localhost}]: " answer || true
+    host="${answer:-${host:-localhost}}"
+    env_set CERTPORTAL_HOSTNAME "$host"
+  fi
+
+  if [ -z "$(env_get CERTPORTAL_LDAP_BIND_PASSWORD)" ]; then
+    warn "The directory (LDAP) is not configured yet: edit deploy/.env, then ./certportal restart."
+    warn "Until then, sign in with the break-glass account."
+  fi
+
+  info "TLS certificate"
+  if [ -f "$TLS_DIR/tls.crt" ] && [ -f "$TLS_DIR/tls.key" ]; then
+    ok "Keeping the certificate in deploy/tls."
+  else
+    make_self_signed "${host:-localhost}"
+    warn "Replace it with the organisation's certificate: ./certportal cert install <crt> <key>"
+  fi
+
+  info "Building and starting (the first build takes a few minutes)"
+  compose up -d --build --remove-orphans
+  wait_healthy api && wait_healthy web
+  ok "CERTPortal is running at $(https_url)"
+
+  if [ -t 0 ]; then
+    if confirm "Set the break-glass password now (needed to sign in before the directory works)?"; then
+      cmd_break_glass
+    fi
+  else
+    warn "Not a terminal: set the break-glass password later with ./certportal break-glass"
+  fi
+  info "Next steps: docs/exploitation.md §2 (directory, tool connections, backups of deploy/.env and deploy/tls)."
+}
+
+cmd_check() {
+  local problems=0
+  require_docker; ok "Docker $(docker version -f '{{.Server.Version}}'), $(docker compose version --short | sed 's/^/Compose /')"
+  if [ ! -f "$ENV_FILE" ]; then warn "deploy/.env is missing: run ./certportal setup."; return 1; fi
+  ok "deploy/.env present"
+  [ "$(stat -c %a "$ENV_FILE")" = "600" ] || { warn "deploy/.env is readable by other users: chmod 600 deploy/.env"; problems=$((problems + 1)); }
+  for key in POSTGRES_PASSWORD CERTPORTAL_SECRET_KEY CERTPORTAL_HOSTNAME; do
+    [ -n "$(env_get "$key")" ] || { warn "$key is empty in deploy/.env"; problems=$((problems + 1)); }
+  done
+  local key; key="$(env_get CERTPORTAL_SECRET_KEY)"
+  if [ -n "$key" ] && [ "${#key}" -ne 44 ]; then warn "CERTPORTAL_SECRET_KEY does not look like a Fernet key (44 characters)."; problems=$((problems + 1)); fi
+  for key in CERTPORTAL_LDAP_URL CERTPORTAL_LDAP_BIND_DN CERTPORTAL_LDAP_BIND_PASSWORD CERTPORTAL_LDAP_USER_BASE; do
+    [ -n "$(env_get "$key")" ] || { warn "$key is empty: directory sign-in will not work."; problems=$((problems + 1)); }
+  done
+  local ca; ca="$(env_get CERTPORTAL_LDAP_CA_FILE)"
+  if [ -n "$ca" ] && [ ! -f "$DEPLOY/trust/$(basename "$ca")" ]; then
+    warn "CERTPORTAL_LDAP_CA_FILE=$ca but deploy/trust/$(basename "$ca") does not exist."; problems=$((problems + 1))
+  fi
+  if [ -f "$TLS_DIR/tls.crt" ] && [ -f "$TLS_DIR/tls.key" ]; then
+    ok "TLS certificate present"
+    if command -v openssl >/dev/null && ! openssl x509 -in "$TLS_DIR/tls.crt" -noout -checkend $((30 * 86400)) >/dev/null; then
+      warn "The TLS certificate expires within 30 days."; problems=$((problems + 1))
+    fi
+  else
+    warn "No TLS certificate in deploy/tls: ./certportal cert self-signed or cert install."; problems=$((problems + 1))
+  fi
+  compose config --quiet && ok "Compose configuration valid"
+  if [ "$problems" -gt 0 ]; then warn "$problems problem(s) found."; return 1; fi
+  ok "No problem found."
+}
+
+# ---- Running ----------------------------------------------------------------------------------
+
+cmd_start() {
+  require_docker; require_env
+  [ -f "$TLS_DIR/tls.crt" ] || die "No TLS certificate in deploy/tls: ./certportal cert self-signed"
+  compose up -d --build --remove-orphans
+  wait_healthy api && wait_healthy web
+  ok "CERTPortal is running at $(https_url)"
+}
+
+cmd_stop() { require_docker; require_env; compose stop; ok "Stopped. Data is kept; ./certportal start to resume."; }
+
+cmd_restart() {
+  require_docker; require_env
+  if [ $# -gt 0 ]; then
+    # Recreate so that a changed deploy/.env is taken into account.
+    compose up -d --force-recreate --no-deps "$@"
+  else
+    compose up -d --force-recreate --remove-orphans
+  fi
+  if [ $# -eq 0 ] || [ "$1" = "api" ]; then wait_healthy api; fi
+  ok "Restarted."
+}
+
+cmd_status() {
+  require_docker; require_env
+  compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+  echo
+  local port; port="$(env_get CERTPORTAL_HTTPS_PORT)"
+  if command -v curl >/dev/null; then
+    if curl -fsk --max-time 5 "https://127.0.0.1:${port:-443}/api/health" >/dev/null; then ok "Portal answers on https://127.0.0.1:${port:-443}"
+    else warn "Portal does not answer on https://127.0.0.1:${port:-443}"; fi
+  fi
+  echo "URL: $(https_url)"
+  echo "Certificate:"; cert_summary
+  local last
+  last="$(ls -1t "$BACKUP_DIR"/certportal-*.dump 2>/dev/null | head -n 1 || true)"
+  if [ -n "$last" ]; then echo "Last backup: $(basename "$last") ($(du -h "$last" | cut -f1)), $(ls -1 "$BACKUP_DIR"/certportal-*.dump | wc -l) kept"
+  else warn "No backup yet in deploy/backups (daily at $(env_get BACKUP_TIME), or ./certportal backup)."; fi
+}
+
+cmd_logs() {
+  require_docker; require_env
+  local follow=() services=()
+  for arg in "$@"; do if [ "$arg" = "-f" ]; then follow=(-f); else services+=("$arg"); fi; done
+  compose logs --tail 200 "${follow[@]}" "${services[@]}"
+}
+
+cmd_update() {
+  require_docker; require_env
+  command -v git >/dev/null || die "git is needed to update."
+  [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || die "Local changes in the repository: commit or discard them before updating."
+  info "Fetching the new version"
+  git -C "$ROOT" pull --ff-only
+  if [ "$(container_health db)" = "healthy" ]; then
+    info "Backing up before the update"
+    cmd_backup
+  fi
+  info "Rebuilding and restarting (migrations run when the API starts)"
+  compose build --pull
+  compose up -d --remove-orphans
+  wait_healthy api && wait_healthy web
+  docker image prune -f >/dev/null
+  ok "Updated to $(git -C "$ROOT" log -1 --format='%h %s')."
+}
+
+cmd_sync() {
+  require_docker; require_env
+  compose exec worker certportal sync-worker --once
+}
+
+# ---- Data -------------------------------------------------------------------------------------
+
+cmd_backup() {
+  require_docker; require_env
+  local name
+  name="$(compose exec -T backup /bin/sh /opt/backup/backup.sh once)" || die "Backup failed (see above)."
+  ok "Backup written: deploy/backups/$name ($(du -h "$BACKUP_DIR/$name" | cut -f1))"
+  echo "  Copy it off this server too. Keep CERTPORTAL_SECRET_KEY as well: without it, the tool credentials it holds cannot be decrypted."
+}
+
+cmd_backups() {
+  local file found=0
+  for file in $(ls -1t "$BACKUP_DIR"/certportal-*.dump 2>/dev/null || true); do
+    printf '%s  %s\n' "$(du -h "$file" | cut -f1)" "$(basename "$file")"
+    found=1
+  done
+  [ "$found" -eq 1 ] || echo "No backup in deploy/backups."
+}
+
+cmd_restore() {
+  require_docker; require_env
+  [ $# -eq 1 ] || die "Usage: ./certportal restore <file>   (see ./certportal backups)"
+  local file="$1" name
+  [ -f "$file" ] || file="$BACKUP_DIR/$1"
+  [ -f "$file" ] || die "Backup not found: $1"
+  name="$(basename "$file")"
+  if [ "$(cd "$(dirname "$file")" && pwd)" != "$BACKUP_DIR" ]; then
+    install -m 600 "$file" "$BACKUP_DIR/$name"
+  fi
+  warn "This replaces ALL portal data with $name. Sessions are closed."
+  confirm "Restore?" || die "Cancelled."
+  info "Safety backup of the current data"
+  cmd_backup
+  info "Stopping the portal"
+  compose stop web worker api
+  info "Restoring $name"
+  compose exec -T backup pg_restore -h db -U certportal -d certportal --clean --if-exists --no-owner --exit-on-error "/backups/$name"
+  # Sessions saved in the backup must not become valid again.
+  compose exec -T db psql -q -U certportal -d certportal -c "DELETE FROM user_sessions" >/dev/null
+  info "Starting the portal (migrations bring an older backup up to date)"
+  compose up -d
+  wait_healthy api && wait_healthy web
+  ok "Restored $name."
+}
+
+cmd_purge() {
+  require_docker; require_env
+  warn "This deletes the containers, the database volume and the images. deploy/.env, deploy/tls and deploy/backups stay."
+  local answer
+  read -r -p "Type the word 'certportal' to delete all portal data: " answer
+  [ "$answer" = "certportal" ] || die "Cancelled."
+  compose down --volumes --rmi local --remove-orphans
+  ok "Removed."
+}
+
+# ---- Security ---------------------------------------------------------------------------------
+
+cmd_break_glass() {
+  require_docker; require_env
+  [ -t 0 ] || die "Run this command in an interactive terminal."
+  compose exec api certportal break-glass set-password
+}
+
+# ---- Troubleshooting --------------------------------------------------------------------------
+
+cmd_psql() { require_docker; require_env; compose exec db psql -U certportal -d certportal; }
+
+cmd_shell() {
+  require_docker; require_env
+  compose exec "${1:-api}" sh
+}
+
+# ---- Development ------------------------------------------------------------------------------
+
+cmd_dev() {
+  require_docker
+  local action="${1:-help}"
+  [ $# -gt 0 ] && shift
+  if [ ! -f "$DEV_ENV_FILE" ]; then
+    # Development only; production uses deploy/.env.
+    printf 'CERTPORTAL_SECRET_KEY=%s\n' "$(fernet_key)" > "$DEV_ENV_FILE"
+    chmod 600 "$DEV_ENV_FILE"
+  fi
+  case "$action" in
+    up)
+      dev_compose up -d --build
+      info "Waiting for the API"
+      local waited=0
+      until dev_compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)" >/dev/null 2>&1; do
+        [ "$waited" -lt 120 ] || { dev_compose logs --tail 30 api; die "The development API did not start."; }
+        sleep 3; waited=$((waited + 3))
+      done
+      ok "Front http://localhost:${DEV_WEB_PORT:-5173}  API http://localhost:${DEV_API_PORT:-8000}/api/docs"
+      echo "  First time: ./certportal dev break-glass (sign-in) and ./certportal dev seed (demo data)."
+      ;;
+    down) dev_compose down ;;
+    restart) dev_compose restart "$@" ;;
+    status) dev_compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' ;;
+    logs) dev_compose logs --tail 200 -f "$@" ;;
+    test)
+      dev_compose up -d --wait db >/dev/null
+      info "API tests"
+      dev_compose run --rm --no-deps \
+        -e CERTPORTAL_DATABASE_URL=postgresql+psycopg://certportal:certportal@db:5432/certportal_test \
+        api pytest
+      info "Front tests, type check and build"
+      dev_compose run --rm --no-deps web sh -c "[ -x node_modules/.bin/vitest ] || npm ci; npm test && npm run build"
+      ok "All checks passed."
+      ;;
+    seed) dev_compose exec api python -m app.cli seed-demo ;;
+    break-glass) dev_compose exec api python -m app.cli break-glass set-password ;;
+    psql) dev_compose exec db psql -U certportal -d certportal_dev ;;
+    reset)
+      confirm "Delete the development database and installed front dependencies?" || die "Cancelled."
+      dev_compose down --volumes
+      ok "Development data removed; ./certportal dev up starts afresh."
+      ;;
+    *) die "Unknown dev action '$action' (up, down, restart, status, logs, test, seed, break-glass, psql, reset)." ;;
+  esac
+}
+
+# ---- Entry point ------------------------------------------------------------------------------
+
+command="${1:-help}"
+[ $# -gt 0 ] && shift
+case "$command" in
+  setup) cmd_setup ;;
+  check) cmd_check ;;
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_restart "$@" ;;
+  status) cmd_status ;;
+  logs) cmd_logs "$@" ;;
+  update) cmd_update ;;
+  sync) cmd_sync ;;
+  backup) cmd_backup ;;
+  backups) cmd_backups ;;
+  restore) cmd_restore "$@" ;;
+  break-glass) cmd_break_glass ;;
+  cert) cmd_cert "$@" ;;
+  generate-key) fernet_key; echo ;;
+  psql) cmd_psql ;;
+  shell) cmd_shell "$@" ;;
+  purge) cmd_purge ;;
+  dev) cmd_dev "$@" ;;
+  help | -h | --help) usage ;;
+  *) usage >&2; die "Unknown command '$command'." ;;
+esac
